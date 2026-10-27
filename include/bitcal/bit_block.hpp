@@ -5,31 +5,11 @@
 #include "bit_view.hpp"
 
 #include <cassert>
-#include <cstring>
 
 #include <array>
 #include <span>
 
 namespace bitcal {
-
-namespace detail {
-
-// 桥接 constexpr 与运行时字拷贝路径。在 consteval 语境下字节拷贝 intrinsics
-// 不可用，故回退为逐字循环；运行时委托给 `ByteCopy`（from_words 用 memcpy，
-// copy_words_to 用 memmove——后者必须支持自重叠）。`if consteval` 分派集中在
-// 这里，bit_block 的两个调用方无需各自重复 constexpr/运行时分叉。
-template <std::size_t N, typename ByteCopy>
-constexpr void copy_words_helper(const std::uint64_t* src, std::uint64_t* dst, ByteCopy&& byte_copy) noexcept {
-    if consteval {
-        for (std::size_t i = 0; i < N; ++i) {
-            dst[i] = src[i];
-        }
-    } else {
-        byte_copy(dst, src, N * sizeof(std::uint64_t));
-    }
-}
-
-}  // namespace detail
 
 template <std::size_t Bits>
 class bit_block {
@@ -45,9 +25,10 @@ public:
 
     [[nodiscard]] static constexpr bit_block from_words(std::span<const std::uint64_t, word_count> words) noexcept {
         bit_block out;
-        detail::copy_words_helper<word_count>(
-            words.data(), out.words_.data(),
-            [](void* dst, const void* src, std::size_t n) noexcept { std::memcpy(dst, src, n); });
+        // 固定长度逐 word 拷贝同时适用于 constexpr 与运行时，编译器会消除循环开销。
+        for (std::size_t i = 0; i < word_count; ++i) {
+            out.words_[i] = words[i];
+        }
         return out;
     }
 
@@ -65,11 +46,10 @@ public:
     }
 
     constexpr void copy_words_to(std::span<std::uint64_t, word_count> out) const noexcept {
-        // 用 memmove（而非 memcpy），因为调用方可能传入块自身的视图（自拷贝）；
-        // 见 test_block_copy_words_to_supports_self_copy。
-        detail::copy_words_helper<word_count>(
-            words_.data(), out.data(),
-            [](void* dst, const void* src, std::size_t n) noexcept { std::memmove(dst, src, n); });
+        // 逐 word 赋值支持与块自身完全重合的自拷贝，不承诺任意部分重叠。
+        for (std::size_t i = 0; i < word_count; ++i) {
+            out[i] = words_[i];
+        }
     }
 
 private:

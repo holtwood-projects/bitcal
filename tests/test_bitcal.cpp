@@ -9,6 +9,7 @@
 #include <array>
 #include <iostream>
 #include <span>
+#include <string_view>
 #include <type_traits>
 
 #include <bitcal/bitcal.hpp>
@@ -39,8 +40,7 @@ constexpr bool test_block_word_roundtrip_is_constexpr() {
 static_assert(test_block_word_roundtrip_is_constexpr());
 
 // constexpr 查询验证：popcount、is_zero、equals 必须可在常量表达式中使用。
-// 守护 word_ops.hpp 里的 `if consteval` scalar 路径，并确保 AVX2 运行时路径
-// 不破坏 constexpr。
+// 查询算法使用普通逐 word 循环，constexpr 与运行时共享同一路径。
 constexpr bool test_public_queries_remain_constexpr() {
     constexpr std::array<std::uint64_t, 4> lhs_words{0x1ULL, 0x0ULL, 0xFULL, 0x8000000000000000ULL};
     constexpr std::array<std::uint64_t, 4> same_words{0x1ULL, 0x0ULL, 0xFULL, 0x8000000000000000ULL};
@@ -59,10 +59,9 @@ constexpr bool test_public_queries_remain_constexpr() {
 static_assert(test_public_queries_remain_constexpr());
 
 // constexpr 移位验证：shift_left / shift_right 必须可在常量表达式中使用。
-// 融合单遍内核是纯 scalar 循环（无 memcpy/memset），故无需 `if consteval`
-// 分叉——这一点与 is_zero / equals 不同。期望值是硬编码的字常量（word 0 为
-// 最低有效字）；覆盖词移+位移混合（65）、bit_shift == 0 的纯词移（64）、
-// count >= Bits 的短路（256）。
+// 融合单遍内核是纯 scalar 循环，查询与移位都使用普通循环，constexpr 与
+// 运行时共享同一路径。期望值是硬编码的字常量（word 0 为最低有效字）；
+// 覆盖词移+位移混合（65）、bit_shift == 0 的纯词移（64）、count >= Bits 的短路（256）。
 constexpr bool test_shifts_remain_constexpr() {
     constexpr std::array<std::uint64_t, 4> words{0x0123456789ABCDEFULL, 0xFEDCBA9876543210ULL, 0xDEADBEEFCAFEBABEULL,
                                                  0x0F0F0F0F0F0F0F0FULL};
@@ -110,6 +109,18 @@ BITCAL_TEST_CASE(test_algorithm_smoke) {
 
     BITCAL_ASSERT_EQ(decltype(out)::word_count, std::size_t{4});
     BITCAL_ASSERT_EQ(out.word(0), std::uint64_t{0});
+    return true;
+}
+
+BITCAL_TEST_CASE(test_active_backend_name_matches_compiled_features) {
+#if BITCAL_HAS_AVX2
+    constexpr auto expected = "avx2";
+#elif BITCAL_HAS_NEON
+    constexpr auto expected = "neon";
+#else
+    constexpr auto expected = "scalar";
+#endif
+    BITCAL_ASSERT_EQ(std::string_view(bitcal::active_backend_name), std::string_view(expected));
     return true;
 }
 
@@ -277,7 +288,7 @@ BITCAL_TEST_CASE(test_block_storage_alignment) {
     // （内核用 unaligned load，故非正确性前提）。
     BITCAL_ASSERT_EQ(address % std::uintptr_t{32}, std::uintptr_t{0});
 #else
-    // Scalar 构建：仅自然对齐。
+    // 非 AVX2 构建（scalar / NEON）：自然对齐；NEON 内核使用 unaligned load/store。
     BITCAL_ASSERT_TRUE(address % std::uintptr_t{alignof(std::uint64_t)} == 0);
 #endif
 
@@ -596,9 +607,8 @@ BITCAL_TEST_CASE(test_random_queries_match_reference_model_512) {
     return true;
 }
 
-BITCAL_TEST_CASE(test_equals_avx2_path_256_and_512) {
-    // 256 位（4 word，单个 AVX2 vec 块）：word(0..2) 相同、word(3) 不同，
-    // 使块内同时含相等与不等 lane，验证 _mm256_testc_si256 不被部分相等误导。
+BITCAL_TEST_CASE(test_equals_256_and_512) {
+    // 256 位（4 word）：word(0..2) 相同、word(3) 不同，覆盖块内部分相等的边界。
     {
         const std::array<std::uint64_t, 4> a{0xAAULL, 0xBBULL, 0xCCULL, 0xDDULL};
         const std::array<std::uint64_t, 4> b{0xAAULL, 0xBBULL, 0xCCULL, 0xEEULL};
@@ -609,8 +619,7 @@ BITCAL_TEST_CASE(test_equals_avx2_path_256_and_512) {
         BITCAL_ASSERT_TRUE(!bitcal::equals(ba.view(), bb.view()));
     }
 
-    // 512 位（8 word，两个 AVX2 vec 块）：前 4 word 全相同、第二块仅 word(7) 不同，
-    // 验证跨 vec 块的不等也能被捕获（第一块全等不会掩盖第二块的不等）。
+    // 512 位（8 word）：前 4 word 全相同、后半仅 word(7) 不同，覆盖跨半块比较。
     {
         const std::array<std::uint64_t, 8> c{1ULL, 2ULL, 3ULL, 4ULL, 5ULL, 6ULL, 7ULL, 8ULL};
         const std::array<std::uint64_t, 8> d{1ULL, 2ULL, 3ULL, 4ULL, 5ULL, 6ULL, 7ULL, 9ULL};
@@ -626,9 +635,9 @@ BITCAL_TEST_CASE(test_equals_avx2_path_256_and_512) {
 
 BITCAL_TEST_CASE(test_random_equals_matches_reference_model_256) {
     for (const auto& tc : bitcal::test::make_random_binary_cases<256>(0xE0A1ULL, 64)) {
-        // 自比恒真：覆盖 AVX2 全等路径
+        // 自比恒真：覆盖全等路径
         BITCAL_ASSERT_TRUE(bitcal::equals(tc.lhs.view(), tc.lhs.view()));
-        // 随机 lhs/rhs 几乎必不等：覆盖 AVX2 不等路径，与参考模型一致
+        // 随机 lhs/rhs 几乎必不等：覆盖不等路径，与参考模型一致
         BITCAL_ASSERT_EQ(bitcal::equals(tc.lhs.view(), tc.rhs.view()),
                          bitcal::test::reference_equals<256>(tc.lhs_words, tc.rhs_words));
     }
@@ -803,7 +812,7 @@ BITCAL_TEST_CASE(test_static_word_range_accepts_c_arrays_and_spans) {
     return true;
 }
 
-// bit_block 重载与 span 形态值等价（运行时：AVX2 路径非 constexpr）。
+// bit_block 重载与 span 形态值等价（运行时：bit_* 非 constexpr）。
 // span 形态直接传 std::array，同时覆盖隐式 array -> span 转换。
 BITCAL_TEST_CASE(test_block_overload_matches_span_form) {
     const std::array<std::uint64_t, 4> a_words{0xF0F0F0F0F0F0F0F0ULL, 0x0F0F0F0F0F0F0F0FULL, 0, 0};

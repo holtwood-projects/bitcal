@@ -8,19 +8,75 @@
 #include <cstdint>
 
 #include <bit>
-#include <utility>
 
 namespace bitcal::detail {
 
-// --- scalar 内核 ------------------------------------------------------------
-
-template <typename WordOp>
-inline void binary_into_scalar(const std::uint64_t* lhs, const std::uint64_t* rhs, std::uint64_t* out,
-                               const std::size_t word_count, WordOp&& word_op) noexcept {
-    for (std::size_t i = 0; i < word_count; ++i) {
-        out[i] = word_op(lhs[i], rhs[i]);
+// 四个二元操作各自只描述一次语义。word() 服务 scalar 与尾部；
+// vector() 仅在对应架构后端存在，避免把 AVX2 intrinsics 暴露到 ARM。
+struct and_op {
+    [[nodiscard]] static constexpr std::uint64_t word(const std::uint64_t lhs, const std::uint64_t rhs) noexcept {
+        return lhs & rhs;
     }
-}
+
+#if BITCAL_HAS_AVX2
+    [[nodiscard]] static __m256i vector(const __m256i lhs, const __m256i rhs) noexcept {
+        return _mm256_and_si256(lhs, rhs);
+    }
+#elif BITCAL_HAS_NEON
+    [[nodiscard]] static uint64x2_t vector(const uint64x2_t lhs, const uint64x2_t rhs) noexcept {
+        return vandq_u64(lhs, rhs);
+    }
+#endif
+};
+
+struct or_op {
+    [[nodiscard]] static constexpr std::uint64_t word(const std::uint64_t lhs, const std::uint64_t rhs) noexcept {
+        return lhs | rhs;
+    }
+
+#if BITCAL_HAS_AVX2
+    [[nodiscard]] static __m256i vector(const __m256i lhs, const __m256i rhs) noexcept {
+        return _mm256_or_si256(lhs, rhs);
+    }
+#elif BITCAL_HAS_NEON
+    [[nodiscard]] static uint64x2_t vector(const uint64x2_t lhs, const uint64x2_t rhs) noexcept {
+        return vorrq_u64(lhs, rhs);
+    }
+#endif
+};
+
+struct xor_op {
+    [[nodiscard]] static constexpr std::uint64_t word(const std::uint64_t lhs, const std::uint64_t rhs) noexcept {
+        return lhs ^ rhs;
+    }
+
+#if BITCAL_HAS_AVX2
+    [[nodiscard]] static __m256i vector(const __m256i lhs, const __m256i rhs) noexcept {
+        return _mm256_xor_si256(lhs, rhs);
+    }
+#elif BITCAL_HAS_NEON
+    [[nodiscard]] static uint64x2_t vector(const uint64x2_t lhs, const uint64x2_t rhs) noexcept {
+        return veorq_u64(lhs, rhs);
+    }
+#endif
+};
+
+struct andnot_op {
+    [[nodiscard]] static constexpr std::uint64_t word(const std::uint64_t lhs, const std::uint64_t rhs) noexcept {
+        return lhs & ~rhs;
+    }
+
+#if BITCAL_HAS_AVX2
+    // AVX2 的 andnot 以 (rhs, lhs) 参数序计算 lhs & ~rhs。
+    [[nodiscard]] static __m256i vector(const __m256i lhs, const __m256i rhs) noexcept {
+        return _mm256_andnot_si256(rhs, lhs);
+    }
+#elif BITCAL_HAS_NEON
+    [[nodiscard]] static uint64x2_t vector(const uint64x2_t lhs, const uint64x2_t rhs) noexcept {
+        return vbicq_u64(lhs, rhs);
+    }
+#endif
+};
 
 // shift 单遍融合内核：读 `in`、写 `out`，一次扫描完成词移（word_shift）+ 位移（bit_shift）。
 // 每个输出字只依赖两个独立输入字，无串行 carry 依赖链；count==0 与 count>=N*64 均由公式
@@ -59,123 +115,49 @@ constexpr void shift_right_fused(std::uint64_t* out, const std::uint64_t* in, co
     }
 }
 
-// --- x86-64 分派 ------------------------------------------------------------
-// `vector_op` 仅在 AVX2 路径被调用；scalar-only 目标上它未被使用，因此调用方
-// 可以传引用 AVX2 intrinsics 的 generic lambda 而不破坏非 x86 构建
-// （lambda 函数体仅在真正被调用时才实例化）。
-
-#if BITCAL_HAS_AVX2
-template <typename VectorOp, typename ScalarWordOp>
-BITCAL_FORCEINLINE void binary_into_avx2_or_scalar(const std::uint64_t* lhs, const std::uint64_t* rhs,
-                                                   std::uint64_t* out, const std::size_t word_count,
-                                                   VectorOp&& vector_op, ScalarWordOp&& scalar_word_op) noexcept {
-    std::size_t i = 0;
-    for (; i + 4 <= word_count; i += 4) {
-        const auto lhs_vec = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(lhs + i));
-        const auto rhs_vec = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(rhs + i));
-        const auto out_vec = vector_op(lhs_vec, rhs_vec);
-        _mm256_storeu_si256(reinterpret_cast<__m256i*>(out + i), out_vec);
-    }
-
-    for (; i < word_count; ++i) {
-        out[i] = scalar_word_op(lhs[i], rhs[i]);
-    }
-}
-#endif
-
-template <typename VectorOp, typename WordOp>
-BITCAL_FORCEINLINE void binary_into_x64(const std::uint64_t* lhs, const std::uint64_t* rhs, std::uint64_t* out,
-                                        const std::size_t word_count, VectorOp&& vector_op, WordOp&& word_op) noexcept {
-#if BITCAL_HAS_AVX2
-    binary_into_avx2_or_scalar(lhs, rhs, out, word_count, std::forward<VectorOp>(vector_op),
-                               std::forward<WordOp>(word_op));
-#else
-    (void)vector_op;
-    binary_into_scalar(lhs, rhs, out, word_count, std::forward<WordOp>(word_op));
-#endif
-}
-
-// --- 查询分派（is_zero / equals）---------------------------------------------
-// is_zero / equals 复刻二元分派模式：4 字 AVX2 块 + scalar 尾部；下方视图层
-// 包装里的 `if consteval` 保留 constexpr scalar 路径以支持编译期求值。popcount
-// 不参与 AVX2 分派（见下方 popcount_words）。
-
-[[nodiscard]] BITCAL_FORCEINLINE bool is_zero_x64(const std::uint64_t* data, const std::size_t word_count) noexcept {
-    std::size_t i = 0;
-
-#if BITCAL_HAS_AVX2
-    for (; i + 4 <= word_count; i += 4) {
-        const auto value = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(data + i));
-        // _mm256_testz_si256 在 (value & value) == 0 时返回 1，即 value 全零。
-        if (_mm256_testz_si256(value, value) == 0) {
-            return false;
-        }
-    }
-#endif
-
-    for (; i < word_count; ++i) {
-        if (data[i] != 0) {
-            return false;
-        }
-    }
-    return true;
-}
-
-[[nodiscard]] BITCAL_FORCEINLINE bool equals_x64(const std::uint64_t* lhs, const std::uint64_t* rhs,
-                                                 const std::size_t word_count) noexcept {
-    std::size_t i = 0;
-
-#if BITCAL_HAS_AVX2
-    const auto all_ones = _mm256_set1_epi32(-1);
-    for (; i + 4 <= word_count; i += 4) {
-        const auto lhs_vec = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(lhs + i));
-        const auto rhs_vec = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(rhs + i));
-        // _mm256_testc_si256 在 (cmp & all_ones) == all_ones 时返回 1，即所有 lane 相等。
-        const auto cmp = _mm256_cmpeq_epi64(lhs_vec, rhs_vec);
-        if (_mm256_testc_si256(cmp, all_ones) == 0) {
-            return false;
-        }
-    }
-#endif
-
-    for (; i < word_count; ++i) {
-        if (lhs[i] != rhs[i]) {
-            return false;
-        }
-    }
-    return true;
-}
-
-// --- 视图层 word 操作 --------------------------------------------------------
-
-inline void assert_binary_word_layout(const const_bit_view lhs, const const_bit_view rhs, const bit_view out) noexcept {
+// 二元位运算的统一分派：AVX2 每次 4 字，NEON 每次 2 字，其余与尾部走 scalar。
+// 架构分支在编译期完成，不引入运行时后端选择。
+template <typename Op>
+BITCAL_FORCEINLINE void binary_words(const const_bit_view lhs, const const_bit_view rhs, bit_view out) noexcept {
     assert(lhs.word_count() == rhs.word_count());
     assert(lhs.word_count() == out.word_count());
-}
 
-template <typename VectorOp, typename WordOp>
-inline void binary_words(const const_bit_view lhs, const const_bit_view rhs, bit_view out, VectorOp&& vector_op,
-                         WordOp&& word_op) noexcept {
-    assert_binary_word_layout(lhs, rhs, out);
-    binary_into_x64(lhs.data(), rhs.data(), out.data(), out.word_count(), std::forward<VectorOp>(vector_op),
-                    std::forward<WordOp>(word_op));
-}
+    const auto* lhs_data = lhs.data();
+    const auto* rhs_data = rhs.data();
+    auto* out_data = out.data();
+    const std::size_t word_count = out.word_count();
 
-[[nodiscard]] constexpr bool is_zero_words(const const_bit_view value) noexcept {
-    if consteval {
-        for (std::size_t i = 0; i < value.word_count(); ++i) {
-            if (value.word(i) != 0) {
-                return false;
-            }
-        }
-        return true;
-    } else {
-        return is_zero_x64(value.data(), value.word_count());
+    std::size_t i = 0;
+#if BITCAL_HAS_AVX2
+    for (; i + 4 <= word_count; i += 4) {
+        const auto lhs_vec = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(lhs_data + i));
+        const auto rhs_vec = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(rhs_data + i));
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(out_data + i), Op::vector(lhs_vec, rhs_vec));
+    }
+#elif BITCAL_HAS_NEON
+    for (; i + 2 <= word_count; i += 2) {
+        const auto lhs_vec = vld1q_u64(lhs_data + i);
+        const auto rhs_vec = vld1q_u64(rhs_data + i);
+        vst1q_u64(out_data + i, Op::vector(lhs_vec, rhs_vec));
+    }
+#endif
+
+    for (; i < word_count; ++i) {
+        out_data[i] = Op::word(lhs_data[i], rhs_data[i]);
     }
 }
 
-// popcount 不走 AVX2 分派：≤ 512 位块上 per-word popcnt 实测快于此前的
-// LUT 方案，取舍与实测数据见 NOTES.md「popcount 走 scalar 路径」。
+// 查询算法保持 scalar：在 <=512 位块上没有稳定 SIMD 收益，普通循环同时支持
+// constexpr 与运行时，不需要 `if consteval` 分叉。
+[[nodiscard]] constexpr bool is_zero_words(const const_bit_view value) noexcept {
+    for (std::size_t i = 0; i < value.word_count(); ++i) {
+        if (value.word(i) != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
 [[nodiscard]] constexpr std::uint64_t popcount_words(const const_bit_view value) noexcept {
     std::uint64_t total = 0;
     for (std::size_t i = 0; i < value.word_count(); ++i) {
@@ -189,16 +171,12 @@ inline void binary_words(const const_bit_view lhs, const const_bit_view rhs, bit
         return false;
     }
 
-    if consteval {
-        for (std::size_t i = 0; i < lhs.word_count(); ++i) {
-            if (lhs.word(i) != rhs.word(i)) {
-                return false;
-            }
+    for (std::size_t i = 0; i < lhs.word_count(); ++i) {
+        if (lhs.word(i) != rhs.word(i)) {
+            return false;
         }
-        return true;
-    } else {
-        return equals_x64(lhs.data(), rhs.data(), lhs.word_count());
     }
+    return true;
 }
 
 }  // namespace bitcal::detail

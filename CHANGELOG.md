@@ -9,29 +9,46 @@
 
 ## [未发布]
 
+### ✨ 新增
+
+- 新增 AArch64 NEON 后端：`and` / `or` / `xor` / `andnot` 在 ARM64 上每次处理 2 个 `uint64_t` 字，尾部回退 scalar；查询与移位保持 scalar
+- `config.hpp` 新增 `BITCAL_ARCH_ARM64` / `BITCAL_HAS_NEON`，`active_backend_name` 在 ARM64 上返回 `"neon"`；仍为编译期固定后端，无运行时选择
+
 ### ♻️ 重构
 
-- include 依赖修正：`bit_view.hpp` 移除未使用的 `config.hpp`（改为直接包含 `<cstddef>` / `<cstdint>`）；`bit_block.hpp` 直接包含 `config.hpp`（`get_optimal_alignment` 此前靠经 `bit_view.hpp` 的传递包含，属脆弱依赖）；`algorithms.hpp` 补直接包含 `<array>` / `<utility>`；`detail/word_ops.hpp` 补直接包含 `<utility>`（`std::forward` 此前靠传递包含，单独包含该头会编译失败）
-- `word_ops.hpp` 四处分派条件从 `#if BITCAL_ARCH_X86 && BITCAL_HAS_AVX2` 统一为 `#if BITCAL_HAS_AVX2`（后者定义已蕴含前者，与 `config.hpp` 中 `<immintrin.h>` 门控的写法一致）
-- 非 GCC / Clang 编译器下 `BITCAL_FORCEINLINE` 由静默降级为普通 `inline` 改为 `#error`：README 平台承诺仅为 GCC / Clang，不再保留未经验证的降级分支
+- 语言基线从 C++23 降到 C++20：代码只依赖 `std::span` / concept / `std::popcount`，避免 ARM 服务器默认 GCC 11 因 C++23 特性不足而无法构建
+- 删除 `if consteval`：`from_words` / `copy_words_to` 与查询算法改为固定长度逐 word 循环，`constexpr` 与运行时共享同一路径；`bit_block.hpp` 删除 `<cstring>` 与 memcpy/memmove 分派
+- 删除 `is_zero` / `equals` 的 AVX2 查询分派，统一走逐 word scalar 循环；`NOTES.md` 已记录其无稳定 SIMD 收益
+- `algorithms.hpp` 删除引用 AVX2 intrinsics 的 generic lambda 与 `std::forward` 转发，改为 `and_op` / `or_op` / `xor_op` / `andnot_op` 四个小结构体；`word_ops.hpp` 只保留一个 `binary_words<Op>` 分派
+- include 依赖修正：`bit_view.hpp` 移除未使用的 `config.hpp`，`bit_block.hpp` 直接包含 `config.hpp`，`algorithms.hpp` 直接包含 `<array>`，`detail/word_ops.hpp` 直接包含所需标准头
+- 非 GCC / Clang 编译器下 `BITCAL_FORCEINLINE` 由静默降级为普通 `inline` 改为 `#error`：平台承诺仅为 GCC / Clang，不再保留未经验证的降级分支
 
 ### 🔧 错误修复
 
 - benchmark 计时从 `high_resolution_clock` 改为 `steady_clock`：libstdc++ 中前者是 `system_clock` 的别名（非单调，受 NTP 调整影响），与 `NOTES.md` 记录的亚纳秒测量伪影教训一致
 - `static_word_range` 排除动态 `std::span` extent，避免将 `std::dynamic_extent` 误当作静态 word 数参与返回型算法模板实例化
+- benchmark CPU 指纹补 ARM64 回退：`/proc/cpuinfo` 无 `model name` 时依次读取 `Hardware` / `CPU part`
 
 ### 🧪 测试
 
 - 测试入口在没有任何自注册用例时显式失败；补 C 数组、静态 `std::span` 与动态 `std::span` 约束的编译期/运行时回归覆盖
+- 新增 `active_backend_name` 与 `BITCAL_HAS_AVX2` / `BITCAL_HAS_NEON` 一致性测试
+- 更新查询与对齐测试注释，移除对 AVX2 专用路径和 `if consteval` 的过时描述
 
 ### ⚙️ CI 与工具链
 
+- CI 新增 `ubuntu-24.04-arm` GCC build/test job，覆盖 AArch64 NEON 路径；x64 scalar job 的 `-mno-avx2` 保留为 x86 专用
+- `.clang-format` Standard 从 `Latest` 改为 `c++20`；`.clangd` 的显式 `-std=c++23` 同步为 `-std=c++20`
+- `.clang-tidy` 排除 clang-tidy 21 新增的 `portability-avoid-pragma-once`：项目头文件统一使用 `#pragma once`，不改用 include guard
 - CI paths 过滤补 `NOTES.md`：README / CHANGELOG 均触发 CI，文档真相三者待遇应一致
 - `AGENTS.md`「已验证本地命令」补 ASan + UBSan 本地构建命令（§4.3 的 sanitizer 政策此前无对应可复现命令）
 
 ### 📚 文档
 
-- README 后端小节补编译选项一致性警示：同一程序所有翻译单元必须以一致的 SIMD 编译选项构建，混用会因 inline 内核定义不一致构成 ODR 违规，链接器任意保留一版造成无声性能劣化
+- README 平台与后端说明改为 Linux x86-64 / AArch64，补充 NEON 路径、自然对齐、查询 scalar 与 ARM64 CPU 指纹说明
+- AGENTS.md 平台与实现约束同步为 C++20、`scalar` / `avx2` / `neon`，CI 说明补 ARM64 job
+- NOTES.md 新增 AArch64 NEON 取舍、C++20 普通循环设计，并把查询算法统一为 scalar 的口径写实
+- README 后端小节补编译选项一致性警示：同一程序所有翻译单元必须以一致的架构与 SIMD 编译选项构建，混用会因 inline 内核定义不一致构成 ODR 违规，链接器任意保留一版造成无声性能劣化
 
 ## [4.2.0] - 2026-08-20
 

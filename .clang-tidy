@@ -10,7 +10,8 @@ Checks: >-
   -bugprone-macro-repeated-side-effects,
   -performance-avoid-endl,
   -performance-inefficient-vector-operation,
-  -portability-restrict-system-includes
+  -portability-restrict-system-includes,
+  -portability-avoid-pragma-once
 
 WarningsAsErrors: '*'
 

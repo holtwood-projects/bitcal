@@ -12,15 +12,27 @@
 
 返回型算法（`bit_*` / `shift_*`）取静态宽度 word range（`std::span<const uint64_t, N>` / `std::array` / C 数组，`static_word_range` concept 约束）：宽度从 extent 推导，无需手写模板参数，宽度错配是编译错误。4.1.0 及更早的视图形态（手写 `<Bits>`、Release 下宽度错配 UB）已移除。
 
-不模板化视图本身的原因不变：会使 `*_into` 失去"不关心宽度"的简洁性。静态宽度形态在不触动视图的前提下拿回编译期宽度安全，两类 API 各司其职。
+不模板化视图本身的原因不变：会使 `*_into` 失去“不关心宽度”的简洁性。静态宽度形态在不触动视图的前提下拿回编译期宽度安全，两类 API 各司其职。
 
-### `bit_block` 32 字节对齐与 AVX2 unaligned load
+### `bit_block` 对齐：AVX2 32 字节，NEON / scalar 自然对齐
 
 `bit_block<Bits>` 在 `Bits >= 256 && BITCAL_HAS_AVX2` 时 `alignas(32)`，但 AVX2 内核用 `_mm256_loadu_si256` / `_mm256_storeu_si256`（不要求对齐）。对齐是 `bit_block` 自身存储的保证；unaligned load 为兼容外部未对齐 `bit_view` 存储。两者不矛盾：算法必须对任意对齐的视图工作。
 
-### popcount 走 scalar 路径（不走 AVX2 分派）
+AArch64 的 NEON 内核使用 `vld1q_u64` / `vst1q_u64`，同样不要求 16 字节对齐，因此 `bit_block` 在 NEON 构建下保持 `uint64_t` 自然对齐，不引入新的存储布局。
 
-`popcount` 为逐字 `std::popcount` 循环；`is_zero` / `equals` 保留 AVX2 分派。
+### AArch64 NEON 只覆盖二元位运算
+
+AArch64 默认具备 NEON（编译器定义 `__ARM_NEON`），因此 ARM64 的 `and` / `or` / `xor` / `andnot` 每次处理 2 个 `uint64_t` 字，尾部走 scalar。查询与移位仍走 scalar。
+
+不把查询和移位也做成 NEON：
+- `is_zero` / `equals` / `popcount` 在 ≤512 位块上没有稳定 SIMD 收益，普通循环更小、更容易证明正确；
+- 跨 lane 移位需要额外的拼接与进位处理，收益不足以抵消复杂度。
+
+后端在编译期由 `BITCAL_HAS_AVX2` / `BITCAL_HAS_NEON` 固定，不做运行时探测或后端抽象。
+
+### 查询算法统一走 scalar
+
+`popcount` 本来就是逐字 `std::popcount` 循环；`is_zero` 和 `equals` 的 AVX2 分派已删除，统一改为逐字循环。
 
 4.1.0 曾为 popcount 引入 AVX2 LUT 方案（拆 nibble + `_mm256_shuffle_epi8` 查表 + `_mm256_sad_epu8` 归约），`benchmark_compare` 实测将其证伪（AVX2 + POPCNT 机器，中位数）：
 
@@ -31,9 +43,16 @@
 
 原因：LUT 方案每 32 字节约 9~10 条指令；`popcnt` 指令每 8 字节 1 条、吞吐量 1/cycle。256/512 位（LUT 路径生效的 4~8 字块）规模下 scalar popcnt 更快，LUT 只在无 POPCNT 的机器处理宽缓冲时才有意义——本项目支持的平台上 POPCNT 已基本普及，`std::popcount` 直接映射 `popcnt` 指令。
 
-顺带实测：`is_zero` / `equals` 的 AVX2 分派在 ≤512 位上与 scalar 持平（约 1.0x，`is_zero<512>` 0.67x 略慢），不构成加速；保留是为 >512 位宽视图留余地，文档不再称“加速”。
-
 回退后复核曾观察到 128/192 位约 0.5x 于 `std::bitset` 的“残留差距”，进一步隔离实验（绑核 + min-of-N 微基准，对照 scalar 循环 / 4 路拆分累加器 / `std::bitset`）证明该差距是测量伪影而非代码差距：干净测量下三者全部宽度持平（0.7~0.9ns）。曾尝试手工 4 路拆分累加器以隐藏 `popcnt` 延迟，干净测量与负载下均无收益，按“小巧”原则回退。
+
+### C++20 基线与普通循环
+
+代码只依赖 C++20（`std::span` / concept / `std::popcount`），不再使用 C++23 的 `if consteval`。
+
+`from_words` / `copy_words_to` 与查询算法都使用普通循环：
+- `constexpr` 与运行时共享同一路径，不需要 `std::is_constant_evaluated` 或 `if consteval` 分叉；
+- GCC 11 即可编译，避免 ARM 服务器默认编译器过旧导致的构建阻塞；
+- 固定长度循环保留给编译器优化空间；本次未单独对 `from_words` / `copy_words_to` 做微基准，优先保证简单与可移植。
 
 ### 亚纳秒基准在高负载机器上不可信
 
@@ -43,8 +62,8 @@
 
 ## 已知限制（不修）
 
-### Shift 无 AVX2 路径；仅 `bit_*` 非 constexpr
+### Shift 无 SIMD 路径；仅 `bit_*` 非 constexpr
 
-`shift_left` / `shift_right` 为融合单遍 scalar 内核（`detail::shift_left_fused` / `shift_right_fused`，读入写出、单遍完成词移+位移、无 memcpy/memset），纯 scalar 循环天然 constexpr，无运行时分派、无需 `if consteval`。已知限制缩窄为：仅 `bit_*`（运行时 AVX2 分派）非 constexpr；查询类（`popcount` / `is_zero` / `equals`）constexpr 不变。
+`shift_left` / `shift_right` 为融合单遍 scalar 内核（`detail::shift_left_fused` / `shift_right_fused`，读入写出、单遍完成词移+位移、无 memcpy/memset），纯 scalar 循环天然 constexpr，无运行时分派、无需 `if consteval`。已知限制为：仅 `bit_*` 非 constexpr；其分派路径保留运行时 SIMD，查询类（`popcount` / `is_zero` / `equals`）constexpr 不变。
 
-不做 AVX2 的原因：跨 lane 移位需 `_mm256_permutevar8x32_epi32` + 跨 128-bit lane 进位处理，复杂度高；≤512 位块 scalar shift 绝对耗时足够低，`benchmark_compare` 已有计时基线可复评。
+不做 AVX2 移位的原因：跨 lane 移位需 `_mm256_permutevar8x32_epi32` + 跨 128-bit lane 进位处理，复杂度高。NEON 跨 lane 移位同样需要额外拼接，且 ≤512 位块 scalar shift 的绝对耗时足够低；`benchmark_compare` 已有计时基线可复评。

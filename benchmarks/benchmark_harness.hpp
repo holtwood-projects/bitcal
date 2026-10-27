@@ -65,11 +65,30 @@ inline std::string detect_cpu_model() {
 #if defined(__linux__)
     std::ifstream cpuinfo("/proc/cpuinfo");
     std::string line;
+    std::string hardware;
+    std::string cpu_part;
     while (std::getline(cpuinfo, line)) {
-        constexpr std::string_view prefix = "model name\t: ";
-        if (line.rfind(prefix.data(), 0) == 0) {
-            return line.substr(prefix.size());
+        constexpr std::string_view model_prefix = "model name\t: ";
+        if (line.rfind(model_prefix.data(), 0) == 0) {
+            return line.substr(model_prefix.size());
         }
+
+        constexpr std::string_view hardware_prefix = "Hardware\t: ";
+        if (hardware.empty() && line.rfind(hardware_prefix.data(), 0) == 0) {
+            hardware = line.substr(hardware_prefix.size());
+        }
+
+        constexpr std::string_view cpu_part_prefix = "CPU part\t: ";
+        if (cpu_part.empty() && line.rfind(cpu_part_prefix.data(), 0) == 0) {
+            cpu_part = line.substr(cpu_part_prefix.size());
+        }
+    }
+
+    if (!hardware.empty()) {
+        return hardware;
+    }
+    if (!cpu_part.empty()) {
+        return "CPU part " + cpu_part;
     }
 #endif
 

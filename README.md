@@ -1,13 +1,13 @@
 # BitCal
 
 <p align="center">
-  <strong>纯头文件 C++23 位运算练习库，x86-64 + AVX2 优先</strong>
+  <strong>纯头文件 C++20 位运算练习库，x86-64 AVX2 / AArch64 NEON</strong>
 </p>
 
 <p align="center">
   <a href="https://github.com/holtwood-projects/bitcal/actions/workflows/ci.yml"><img src="https://github.com/holtwood-projects/bitcal/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="许可证"></a>
-  <a href="https://en.cppreference.com/w/cpp/23"><img src="https://img.shields.io/badge/C%2B%2B-23-blue.svg" alt="C++23"></a>
+  <a href="https://en.cppreference.com/w/cpp/20"><img src="https://img.shields.io/badge/C%2B%2B-20-blue.svg" alt="C++20"></a>
   <a href="#状态"><img src="https://img.shields.io/badge/status-experimental-orange.svg" alt="状态"></a>
 </p>
 
@@ -21,7 +21,7 @@
 
 - `bit_block<Bits>`：拥有固定宽度位存储
 - `bit_view` / `const_bit_view`：非拥有视图
-- `bit_and<Bits>()` 与 `and_into()` 这类自由算法
+- `bit_and()` / `and_into()` 这类自由算法
 
 `<bitcal/bitcal.hpp>` 是唯一稳定公开入口。
 
@@ -29,10 +29,10 @@
 
 实验性。业余练习仓库，不保证 API 跨大版本稳定。
 
-- 语言基线：C++23
-- 平台：Linux x86-64（GCC / Clang）
-- 后端：`scalar` / `avx2`，编译期由 `BITCAL_HAS_AVX2` 固定，无运行时选择
-- 分发模型：源码集成、单一目标平台；不提供预编译二进制
+- 语言基线：C++20
+- 平台：Linux x86-64 / AArch64（GCC 11+；Clang 18/21 已验证）
+- 后端：`scalar` / `avx2` / `neon`，编译期由 `BITCAL_HAS_AVX2` / `BITCAL_HAS_NEON` 固定，无运行时选择
+- 分发模型：源码集成、单一构建目标；不提供预编译二进制
 
 ## 快速开始
 
@@ -41,7 +41,6 @@
 #include <array>
 #include <cstdint>
 #include <iostream>
-#include <span>
 
 int main() {
     const std::array<std::uint64_t, 4> lhs_words{0xF0F0F0F0F0F0F0F0ULL, 0, 0, 0};
@@ -75,7 +74,7 @@ int main() {
 | `bit_view` | 非拥有可变视图 |
 | `const_bit_view` | 非拥有只读视图 |
 
-> **宽度约束说明**：`Bits % 64 == 0` 是硬约束，刻意只服务 64 倍数宽度场景（SHA 指纹、AES 块、SIMD 字块等）。不覆盖任意位宽需求（如 Curve25519 的 255 位、Bloom filter 的 `k*m` 变宽、位图索引的尾字非对齐）。原因：字宽对齐是 SIMD 字打包 + 强对齐 + 零跨字位偏移分支的前提，破坏它会动摇当前性能模型。
+> **宽度约束说明**：`Bits % 64 == 0` 是硬约束，刻意只服务 64 倍数宽度场景（SHA 指纹、AES 块、SIMD 字块等）。不覆盖任意位宽需求（如 Curve25519 的 255 位、Bloom filter 的 `k*m` 变宽、位图索引的尾字非对齐）。原因：字宽对齐是 SIMD 字打包与零跨字位偏移分支的前提，破坏它会动摇当前性能模型。
 
 ### 算法
 
@@ -92,23 +91,29 @@ int main() {
 
 ### 后端
 
-x86-64: `scalar` / `avx2`（编译期由 `BITCAL_HAS_AVX2` 固定，无运行时选择）
+x86-64：`scalar` / `avx2`（编译期由 `BITCAL_HAS_AVX2` 固定，无运行时选择）
 
-- AVX2 build：`-mavx2`（或 `-march=native`），4 字及以上（`>= 256` 位）的运算走 `__m256i` 路径；`>= 256` 位 `bit_block` 的存储按 32 字节对齐（存储保证，非正确性前提——内核使用 unaligned load/store，见 `NOTES.md`）。
+- AVX2 build：`-mavx2`（或 `-march=native`），4 字及以上（`>= 256` 位）的二元位运算走 `__m256i` 路径；`>= 256` 位 `bit_block` 的存储按 32 字节对齐（存储保证，非正确性前提——内核使用 unaligned load/store，见 `NOTES.md`）。
 - Scalar build：`-mno-avx2` 或不开启 `BITCAL_NATIVE_ARCH`，所有宽度走标量循环，自然对齐。
 
-> **编译选项一致性**：后端在编译期固定且库为 header-only，同一程序的所有翻译单元必须以一致的 SIMD 编译选项构建。混用（如部分 TU 带 `-mavx2`、部分不带）会使 inline 内核在不同 TU 中定义不一致，构成 ODR 违规——链接器可能任意保留其中一版内核，导致无声的性能劣化。
+AArch64：`scalar` / `neon`（编译期由 `BITCAL_HAS_NEON` 固定，无运行时选择）
+
+- NEON build：AArch64 默认启用（编译器定义 `__ARM_NEON`），2 字及以上（`>= 128` 位）的二元位运算走 `uint64x2_t` 路径，尾部走 scalar。
+- NEON 内核使用 unaligned `vld1q` / `vst1q`，不要求 16 字节对齐；`bit_block` 保持 `uint64_t` 自然对齐。
+- 查询算法（`equals` / `is_zero` / `popcount`）在两种架构上都走 scalar 循环；`NOTES.md` 记录了不做 SIMD 查询的取舍。
+
+> **编译选项一致性**：后端在编译期固定且库为 header-only，同一程序的所有翻译单元必须以一致的架构与 SIMD 编译选项构建。混用（如部分 TU 带 `-mavx2`、部分不带）会使 inline 内核在不同 TU 中定义不一致，构成 ODR 违规——链接器可能任意保留其中一版内核，导致无声的性能劣化。
 
 ## 构建
 
 ```bash
-# AVX2 路径（默认开发配置）
+# 默认开发配置（x86-64 自动 AVX2；AArch64 自动 NEON）
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBITCAL_BUILD_TESTS=ON -DBITCAL_BUILD_EXAMPLES=ON -DBITCAL_NATIVE_ARCH=ON
 cmake --build build --config Release -j"$(nproc)"
 ctest --test-dir build --output-on-failure -C Release
 ```
 
-Scalar 路径（验证 `BITCAL_HAS_AVX2 == 0` 分支，已进 CI；以下本地命令供调试复用）：
+x86-64 scalar 路径（验证 `BITCAL_HAS_AVX2 == 0` 分支，已进 CI；`-mno-avx2` 仅适用于 x86）：
 
 ```bash
 cmake -S . -B build-scalar -DCMAKE_BUILD_TYPE=Release -DBITCAL_BUILD_TESTS=ON -DBITCAL_NATIVE_ARCH=OFF -DCMAKE_CXX_FLAGS="-mno-avx2"
@@ -123,5 +128,5 @@ ctest --test-dir build-scalar --output-on-failure
 - `bitcal_benchmark`：BitCal `bit_and` 多宽度基线计时。
 - `benchmark_compare`：BitCal 与 `std::bitset` 对比计时。
 
-结果在本地生成，不入库；计时 harness 自研 `std::chrono`，无 google-benchmark 依赖。
+结果在本地生成，不入库；计时 harness 自研 `std::chrono`，无 google-benchmark 依赖。ARM64 上会记录 `/proc/cpuinfo` 的 `Hardware` 或 `CPU part` 作为 CPU 指纹。
 

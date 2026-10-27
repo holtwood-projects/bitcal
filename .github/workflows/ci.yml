@@ -98,6 +98,31 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure -C Release
 
+  build-and-test-arm64:
+    name: Linux arm64 GCC
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      # 同时编译 benchmark，验证 ARM64 下的 CPU 指纹与计时 harness 可构建。
+      - name: Configure
+        env:
+          CC: gcc
+          CXX: g++
+        run: |
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBITCAL_BUILD_TESTS=ON \
+            -DBITCAL_BUILD_EXAMPLES=ON \
+            -DBITCAL_BUILD_BENCHMARKS=ON \
+            -DBITCAL_NATIVE_ARCH=ON
+
+      - name: Build
+        run: cmake --build build --config Release -j"$(nproc)"
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -C Release
+
   clang-tidy:
     name: Clang-Tidy
     runs-on: ubuntu-latest

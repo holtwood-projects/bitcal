@@ -6,7 +6,6 @@
 #include <array>
 #include <span>
 #include <type_traits>
-#include <utility>
 
 namespace bitcal {
 
@@ -38,28 +37,21 @@ constexpr std::span<const std::uint64_t, static_word_extent_v<T>> as_word_span(c
     return std::span<const std::uint64_t, static_word_extent_v<T>>(std::data(range), static_word_extent_v<T>);
 }
 
-// `vector_op`（AVX2 lane 对）与 `word_op`（uint64 对）表达同一语义操作，
-// 分别用于 SIMD 路径（>= 4 字）和 scalar 尾部 / 小宽度路径。`vector_op`
-// 是 generic lambda，非 AVX2 目标不会实例化其引用 intrinsics 的函数体。
-template <std::size_t Bits, typename VectorOp, typename WordOp>
-[[nodiscard]] inline bit_block<Bits> compose_binary_block(const std::span<const std::uint64_t, Bits / 64> lhs,
-                                                          const std::span<const std::uint64_t, Bits / 64> rhs,
-                                                          VectorOp&& vector_op, WordOp&& word_op) noexcept {
-    bit_block<Bits> out;
-    detail::binary_words(const_bit_view(lhs.data(), lhs.size()), const_bit_view(rhs.data(), rhs.size()), out.view(),
-                         std::forward<VectorOp>(vector_op), std::forward<WordOp>(word_op));
+template <typename Op, std::size_t N>
+[[nodiscard]] inline bit_block<N * 64> compose_binary_block(const std::span<const std::uint64_t, N> lhs,
+                                                            const std::span<const std::uint64_t, N> rhs) noexcept {
+    bit_block<N * 64> out;
+    detail::binary_words<Op>(const_bit_view(lhs.data(), N), const_bit_view(rhs.data(), N), out.view());
     return out;
 }
 
 // 静态宽度 range 入口：宽度从 extent 推导，两侧宽度不一致是编译错误。
-template <typename Lhs, typename Rhs, typename VectorOp, typename WordOp>
-[[nodiscard]] inline auto compose_binary_range(const Lhs& lhs, const Rhs& rhs, VectorOp&& vector_op,
-                                               WordOp&& word_op) noexcept {
+template <typename Op, typename Lhs, typename Rhs>
+[[nodiscard]] inline auto compose_binary_range(const Lhs& lhs, const Rhs& rhs) noexcept {
     constexpr std::size_t lhs_words = static_word_extent_v<Lhs>;
     constexpr std::size_t rhs_words = static_word_extent_v<Rhs>;
     static_assert(lhs_words == rhs_words, "bitcal: word counts must match");
-    return compose_binary_block<lhs_words * 64>(as_word_span(lhs), as_word_span(rhs), std::forward<VectorOp>(vector_op),
-                                                std::forward<WordOp>(word_op));
+    return compose_binary_block<Op>(as_word_span(lhs), as_word_span(rhs));
 }
 
 // shift_left / shift_right 的共享骨架：新建块并在其上运行单遍融合内核
@@ -67,9 +59,9 @@ template <typename Lhs, typename Rhs, typename VectorOp, typename WordOp>
 // 故经 `ShiftOp` 路由而非复制骨架。满宽度及以上直接短路返回零块，不触内核。
 template <std::size_t Bits, typename ShiftOp>
 [[nodiscard]] constexpr bit_block<Bits> compose_shifted_block(const std::span<const std::uint64_t, Bits / 64> value,
-                                                              const std::size_t count, ShiftOp&& shift_op) noexcept {
+                                                              const std::size_t count, ShiftOp shift_op) noexcept {
     if (count >= Bits) {
-        return bit_block<Bits>{};  // all bits shifted out -> zero block
+        return bit_block<Bits>{};
     }
 
     bit_block<Bits> out;
@@ -77,66 +69,42 @@ template <std::size_t Bits, typename ShiftOp>
     return out;
 }
 
-// 每对 vector/word 操作只定义一次，*_into 与 bit_* 共享。
-// generic lambda 作为 static constexpr 成员在 C++23 合法；非 AVX2 目标下
-// lambda 体不实例化（binary_into_x64 的 #else 分支从不调用 vector）。
-struct and_ops {
-    static constexpr auto vector = [](const auto a, const auto b) noexcept { return _mm256_and_si256(a, b); };
-    static constexpr auto word = [](const std::uint64_t a, const std::uint64_t b) noexcept { return a & b; };
-};
-
-struct or_ops {
-    static constexpr auto vector = [](const auto a, const auto b) noexcept { return _mm256_or_si256(a, b); };
-    static constexpr auto word = [](const std::uint64_t a, const std::uint64_t b) noexcept { return a | b; };
-};
-
-struct xor_ops {
-    static constexpr auto vector = [](const auto a, const auto b) noexcept { return _mm256_xor_si256(a, b); };
-    static constexpr auto word = [](const std::uint64_t a, const std::uint64_t b) noexcept { return a ^ b; };
-};
-
-struct andnot_ops {
-    // AVX2 andnot 以 (rhs, lhs) 参数序计算 lhs & ~rhs；scalar 形态与之镜像。
-    static constexpr auto vector = [](const auto a, const auto b) noexcept { return _mm256_andnot_si256(b, a); };
-    static constexpr auto word = [](const std::uint64_t a, const std::uint64_t b) noexcept { return a & ~b; };
-};
-
 }  // namespace detail
 
 inline void and_into(const const_bit_view lhs, const const_bit_view rhs, bit_view out) noexcept {
-    detail::binary_words(lhs, rhs, out, detail::and_ops::vector, detail::and_ops::word);
+    detail::binary_words<detail::and_op>(lhs, rhs, out);
 }
 
 inline void or_into(const const_bit_view lhs, const const_bit_view rhs, bit_view out) noexcept {
-    detail::binary_words(lhs, rhs, out, detail::or_ops::vector, detail::or_ops::word);
+    detail::binary_words<detail::or_op>(lhs, rhs, out);
 }
 
 inline void xor_into(const const_bit_view lhs, const const_bit_view rhs, bit_view out) noexcept {
-    detail::binary_words(lhs, rhs, out, detail::xor_ops::vector, detail::xor_ops::word);
+    detail::binary_words<detail::xor_op>(lhs, rhs, out);
 }
 
 inline void andnot_into(const const_bit_view lhs, const const_bit_view rhs, bit_view out) noexcept {
-    detail::binary_words(lhs, rhs, out, detail::andnot_ops::vector, detail::andnot_ops::word);
+    detail::binary_words<detail::andnot_op>(lhs, rhs, out);
 }
 
 template <detail::static_word_range Lhs, detail::static_word_range Rhs>
 [[nodiscard]] inline auto bit_and(const Lhs& lhs, const Rhs& rhs) noexcept {
-    return detail::compose_binary_range(lhs, rhs, detail::and_ops::vector, detail::and_ops::word);
+    return detail::compose_binary_range<detail::and_op>(lhs, rhs);
 }
 
 template <detail::static_word_range Lhs, detail::static_word_range Rhs>
 [[nodiscard]] inline auto bit_or(const Lhs& lhs, const Rhs& rhs) noexcept {
-    return detail::compose_binary_range(lhs, rhs, detail::or_ops::vector, detail::or_ops::word);
+    return detail::compose_binary_range<detail::or_op>(lhs, rhs);
 }
 
 template <detail::static_word_range Lhs, detail::static_word_range Rhs>
 [[nodiscard]] inline auto bit_xor(const Lhs& lhs, const Rhs& rhs) noexcept {
-    return detail::compose_binary_range(lhs, rhs, detail::xor_ops::vector, detail::xor_ops::word);
+    return detail::compose_binary_range<detail::xor_op>(lhs, rhs);
 }
 
 template <detail::static_word_range Lhs, detail::static_word_range Rhs>
 [[nodiscard]] inline auto bit_andnot(const Lhs& lhs, const Rhs& rhs) noexcept {
-    return detail::compose_binary_range(lhs, rhs, detail::andnot_ops::vector, detail::andnot_ops::word);
+    return detail::compose_binary_range<detail::andnot_op>(lhs, rhs);
 }
 
 [[nodiscard]] constexpr bool equals(const const_bit_view lhs, const const_bit_view rhs) noexcept {

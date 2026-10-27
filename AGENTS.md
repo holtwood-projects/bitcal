@@ -4,14 +4,14 @@
 
 ## 1. 项目定位
 
-BitCal 是一个 C++23、header-only、实验性质的 SIMD 位运算练习库。
+BitCal 是一个 C++20、header-only、实验性质的 SIMD 位运算练习库。
 
 默认目标：
 - 小巧、可读、可快速迭代
 - 对外描述必须与实现一致
 - 优先删复杂度，不堆流程
 
-平台与编译器：Linux x86-64（GCC / Clang）。不保留未经 CI 验证的平台分支。
+平台与编译器：Linux x86-64 / AArch64（GCC 11+ / Clang；本地验证 Clang 18、21）。不保留未经 CI 验证的平台分支。
 
 ## 2. 仓库真相
 
@@ -25,7 +25,7 @@ BitCal 是一个 C++23、header-only、实验性质的 SIMD 位运算练习库�
 
 ### 2.2 代码与后端范围
 
-- 当前公开后端仅保留：`scalar`、`avx2`
+- 当前公开后端仅保留：`scalar`、`avx2`、`neon`
 - 不保留无调用的“预留后端”实现文件
 - 不保留死宏生成层
 
@@ -60,12 +60,12 @@ BitCal 是一个 C++23、header-only、实验性质的 SIMD 位运算练习库�
 
 ### 4.3 工程化
 
-- BitCal 是 header-only 实验库；CI 只保留最小可信路径（format-check + GCC/Clang/scalar 三个 build/test job，GCC job 附带 benchmark 编译覆盖、不运行 + clang-tidy job）
+- BitCal 是 header-only 实验库；CI 只保留最小可信路径（format-check + x64 GCC/Clang/scalar + ARM64 GCC 四个 build/test job，x64 GCC 与 ARM64 GCC job 附带 benchmark 编译覆盖、不运行 + clang-tidy job）
 - `.clang-tidy` 是 clang-tidy 规则的唯一事实源（CI clang-tidy job 与 clangd 均自动拾取，`WarningsAsErrors: '*'`），配置只改这里，不在 `.clangd` 重复
 - 不引入分发库基础设施（install/export/LTO/hardening/cmake config 包）
 - 版本号单一事实源：`include/bitcal/config.hpp`（`CMakeLists.txt` 的 `project()` 版本独立硬编码，仅为 CMake 元数据）
 - sanitizer 验证在本地手动执行，不进 CI 矩阵（scalar 路径已由 CI scalar job 覆盖）
-- `.clang-format` 的 `Standard` 设为 `Latest`，确保与项目语言基线（C++23）一致
+- `.clang-format` 的 `Standard` 设为 `c++20`，确保与项目语言基线（C++20）一致
 
 ### 4.4 注释与风格
 
@@ -95,13 +95,17 @@ cmake --build build --config Release -j"$(nproc)"
 ctest --test-dir build --output-on-failure -C Release
 ```
 
-Sanitizer 验证（§4.3 本地手动政策的落地命令，ASan + UBSan；Debug 保留 assert，NATIVE_ARCH=OFF 走 scalar 路径）：
+同一条命令在 x86-64 上按 `__AVX2__` 走 AVX2 或 scalar，在 AArch64 上按 `__ARM_NEON` 走 NEON。本地已在 GCC 11.4 / Clang 18、21 的 AArch64 环境验证。
+
+Sanitizer 验证（§4.3 本地手动政策的落地命令，ASan + UBSan；Debug 保留 assert。x86-64 的 `NATIVE_ARCH=OFF` 走 scalar；AArch64 默认仍走 NEON，强制 scalar 见下方）：
 
 ```bash
 cmake -S . -B build-san -DCMAKE_BUILD_TYPE=Debug -DBITCAL_BUILD_TESTS=ON -DBITCAL_NATIVE_ARCH=OFF -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
 cmake --build build-san -j"$(nproc)"
 ctest --test-dir build-san --output-on-failure
 ```
+
+AArch64 若要同时强制 scalar 路径，在 `CMAKE_CXX_FLAGS` 中追加 `-mgeneral-regs-only`。
 
 ## 8. 禁止事项
 
