@@ -97,15 +97,15 @@ ctest --test-dir build --output-on-failure -C Release
 
 同一条命令在 x86-64 上按 `__AVX2__` 走 AVX2 或 scalar，在 AArch64 上按 `__ARM_NEON` 走 NEON。本地已在 GCC 11.4 / Clang 18、21 的 AArch64 环境验证。
 
-Sanitizer 验证（§4.3 本地手动政策的落地命令，ASan + UBSan；Debug 保留 assert。x86-64 的 `NATIVE_ARCH=OFF` 走 scalar；AArch64 默认仍走 NEON，强制 scalar 见下方）：
+Sanitizer 验证（§4.3 本地手动政策的落地命令，ASan + UBSan；Debug 保留 assert）。x86-64 需显式 `-mno-avx2` 才保证走 scalar；AArch64 默认仍走 NEON，强制 scalar 见下方：
 
 ```bash
-cmake -S . -B build-san -DCMAKE_BUILD_TYPE=Debug -DBITCAL_BUILD_TESTS=ON -DBITCAL_NATIVE_ARCH=OFF -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+cmake -S . -B build-san -DCMAKE_BUILD_TYPE=Debug -DBITCAL_BUILD_TESTS=ON -DBITCAL_NATIVE_ARCH=OFF -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -mno-avx2"
 cmake --build build-san -j"$(nproc)"
 ctest --test-dir build-san --output-on-failure
 ```
 
-AArch64 若要同时强制 scalar 路径，在 `CMAKE_CXX_FLAGS` 中追加 `-mgeneral-regs-only`。
+AArch64 若要同时强制 scalar 路径，将上面的 `-mno-avx2` 换成 `-mgeneral-regs-only`。
 
 ## 8. 禁止事项
 

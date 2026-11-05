@@ -20,20 +20,24 @@
 - 删除 `if consteval`：`from_words` / `copy_words_to` 与查询算法改为固定长度逐 word 循环，`constexpr` 与运行时共享同一路径；`bit_block.hpp` 删除 `<cstring>` 与 memcpy/memmove 分派
 - 删除 `is_zero` / `equals` 的 AVX2 查询分派，统一走逐 word scalar 循环；`NOTES.md` 已记录其无稳定 SIMD 收益
 - `algorithms.hpp` 删除引用 AVX2 intrinsics 的 generic lambda 与 `std::forward` 转发，改为 `and_op` / `or_op` / `xor_op` / `andnot_op` 四个小结构体；`word_ops.hpp` 只保留一个 `binary_words<Op>` 分派
-- include 依赖修正：`bit_view.hpp` 移除未使用的 `config.hpp`，`bit_block.hpp` 直接包含 `config.hpp`，`algorithms.hpp` 直接包含 `<array>`，`detail/word_ops.hpp` 直接包含所需标准头
+- include 依赖修正：`bit_view.hpp` 移除未使用的 `config.hpp`，`bit_block.hpp` 直接包含 `config.hpp`，`algorithms.hpp` 直接包含 `<array>` / `<iterator>`，`detail/word_ops.hpp` 直接包含所需标准头
 - 非 GCC / Clang 编译器下 `BITCAL_FORCEINLINE` 由静默降级为普通 `inline` 改为 `#error`：平台承诺仅为 GCC / Clang，不再保留未经验证的降级分支
+- 对齐规则精确化：AVX2 构建下 `bit_block<Bits>` 仅当 `Bits >= 256` 且 `Bits % 256 == 0` 时启用 32 字节对齐，`sizeof` 始终等于 `word_count * 8`；320/384/448 等宽度改回自然对齐（例如 320 位由 64 字节降至 40 字节），不再为未使用的对齐填充付出代价
 
 ### 🔧 错误修复
 
 - benchmark 计时从 `high_resolution_clock` 改为 `steady_clock`：libstdc++ 中前者是 `system_clock` 的别名（非单调，受 NTP 调整影响），与 `NOTES.md` 记录的亚纳秒测量伪影教训一致
 - `static_word_range` 排除动态 `std::span` extent，避免将 `std::dynamic_extent` 误当作静态 word 数参与返回型算法模板实例化
 - benchmark CPU 指纹补 ARM64 回退：`/proc/cpuinfo` 无 `model name` 时依次读取 `Hardware` / `CPU part`
+- `benchmark_compare` 的 `equals` 改用两个独立对象、`is_zero` 改用确定性非零数据，补全全零/首字/末字、相等/首字不同/末字不同模式与 320 位宽度；`shift` 改用运行时 count，避免常量折叠成专用路径；同时加宽操作名列，修复长操作名导致的表格错位
 
 ### 🧪 测试
 
 - 测试入口在没有任何自注册用例时显式失败；补 C 数组、静态 `std::span` 与动态 `std::span` 约束的编译期/运行时回归覆盖
 - 新增 `active_backend_name` 与 `BITCAL_HAS_AVX2` / `BITCAL_HAS_NEON` 一致性测试
 - 更新查询与对齐测试注释，移除对 AVX2 专用路径和 `if consteval` 的过时描述
+- 补 320/384 位二元运算与查询的随机/确定性覆盖：分别覆盖 5 字块与 6 字块，在 AVX2 / NEON / scalar 各自的分派与尾部上验证；同时补 `*_into` 的 `out == lhs` / `out == rhs` 别名
+- 补 `sizeof` 静态断言（256/320/384/448/512/1024）与字面 `alignof` 断言，替换原先 `alignof == get_optimal_alignment` 的同义反复测试
 
 ### ⚙️ CI 与工具链
 
@@ -42,6 +46,8 @@
 - `.clang-tidy` 排除 clang-tidy 21 新增的 `portability-avoid-pragma-once`：项目头文件统一使用 `#pragma once`，不改用 include guard
 - CI paths 过滤补 `NOTES.md`：README / CHANGELOG 均触发 CI，文档真相三者待遇应一致
 - `AGENTS.md`「已验证本地命令」补 ASan + UBSan 本地构建命令（§4.3 的 sanitizer 政策此前无对应可复现命令）
+- x64 GCC / Clang build job 与 clang-tidy job 改用显式 `-mavx2 -mno-avx512f`，不再依赖 `-march=native` 的 runner CPU；ARM64 job 保持默认 NEON
+- AGENTS.md 的 sanitizer 命令在 x86-64 显式 `-mno-avx2`，AArch64 强制 scalar 则用 `-mgeneral-regs-only`
 
 ### 📚 文档
 
@@ -49,6 +55,7 @@
 - AGENTS.md 平台与实现约束同步为 C++20、`scalar` / `avx2` / `neon`，CI 说明补 ARM64 job
 - NOTES.md 新增 AArch64 NEON 取舍、C++20 普通循环设计，并把查询算法统一为 scalar 的口径写实
 - README 后端小节补编译选项一致性警示：同一程序所有翻译单元必须以一致的架构与 SIMD 编译选项构建，混用会因 inline 内核定义不一致构成 ODR 违规，链接器任意保留一版造成无声性能劣化
+- 对齐与 API 口径修正：README / NOTES 明确 `sizeof` 始终等于 payload，AVX2 仅在 `Bits >= 256` 且为 256 位倍数时启用 32 字节对齐；`BITCAL_NATIVE_ARCH=OFF` 不保证关闭 AVX2；“CTAD 推导”改为“函数模板实参推导”；README 算法表补 `constexpr` 标注
 
 ## [4.2.0] - 2026-08-20
 

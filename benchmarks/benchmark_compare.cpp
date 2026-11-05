@@ -17,21 +17,22 @@ namespace {
 constexpr std::size_t kWarmupIterations = 100;
 constexpr std::size_t kSamples = 25;
 constexpr std::size_t kIterationsPerSample = 5000;
-constexpr int kShiftCount = 65;
+// volatile：让 shift count 保持运行时值，避免 inline 后被常量折叠成专用路径。
+const volatile std::size_t g_shift_count = 65;
 
 template <std::size_t Bits>
 using word_array = std::array<std::uint64_t, Bits / 64>;
 
 void print_header() {
     std::cout << "\n";
-    std::cout << "| Operation           | BitCal min (ns) | std::bitset min (ns) | Ratio   |\n";
-    std::cout << "|---------------------|-----------------|----------------------|---------|\n";
+    std::cout << "| Operation               | BitCal min (ns) | std::bitset min (ns) | Ratio   |\n";
+    std::cout << "|-------------------------|-----------------|----------------------|---------|\n";
 }
 
 void print_row(const std::string& op, const bitcal::bench::sample_summary& bitcal_summary,
                const bitcal::bench::sample_summary& std_summary) {
     const auto ratio = bitcal_summary.min_ns == 0.0 ? 0.0 : (std_summary.min_ns / bitcal_summary.min_ns);
-    std::cout << "| " << std::left << std::setw(20) << op << "| " << std::right << std::setw(17) << std::fixed
+    std::cout << "| " << std::left << std::setw(24) << op << "| " << std::right << std::setw(17) << std::fixed
               << std::setprecision(2) << bitcal_summary.min_ns << " | " << std::setw(22) << std_summary.min_ns << " | "
               << std::setw(7) << std::setprecision(2) << ratio << "x |\n";
 }
@@ -76,6 +77,31 @@ void append_retained_cases(bitcal::bench::benchmark_report& report) {
     const auto rhs_block = to_block<Bits>(rhs_words);
     const auto lhs_bitset = to_bitset<Bits>(lhs_words);
     const auto rhs_bitset = to_bitset<Bits>(rhs_words);
+
+    // 查询基准必须覆盖两种访问模式：全扫描（全零/末尾命中/相等）与首字提前返回。
+    const auto zero_words = word_array<Bits>{};
+    auto first_words = word_array<Bits>{};
+    first_words[0] = 1ULL;
+    auto last_words = word_array<Bits>{};
+    last_words[Bits / 64 - 1] = 1ULL;
+    auto first_diff_words = lhs_words;
+    first_diff_words[0] ^= 1ULL;
+    auto last_diff_words = lhs_words;
+    last_diff_words[Bits / 64 - 1] ^= 1ULL;
+
+    const auto zero_block = to_block<Bits>(zero_words);
+    const auto first_block = to_block<Bits>(first_words);
+    const auto last_block = to_block<Bits>(last_words);
+    const auto equal_block = to_block<Bits>(lhs_words);
+    const auto first_diff_block = to_block<Bits>(first_diff_words);
+    const auto last_diff_block = to_block<Bits>(last_diff_words);
+
+    const auto zero_bitset = to_bitset<Bits>(zero_words);
+    const auto first_bitset = to_bitset<Bits>(first_words);
+    const auto last_bitset = to_bitset<Bits>(last_words);
+    const auto equal_bitset = lhs_bitset;
+    const auto first_diff_bitset = to_bitset<Bits>(first_diff_words);
+    const auto last_diff_bitset = to_bitset<Bits>(last_diff_words);
 
     auto append_row = [&](const char* op, auto bitcal_fn, auto std_fn) {
         bitcal::bench::comparison_row row{};
@@ -160,28 +186,86 @@ void append_retained_cases(bitcal::bench::benchmark_report& report) {
         });
 
     append_row(
-        "equals",
+        "equals(equal)",
         [&] {
             bitcal::bench::do_not_optimize(lhs_block);
-            const auto out = bitcal::equals(lhs_block.view(), lhs_block.view());
+            bitcal::bench::do_not_optimize(equal_block);
+            const auto out = bitcal::equals(lhs_block.view(), equal_block.view());
             bitcal::bench::do_not_optimize(out);
         },
         [&] {
             bitcal::bench::do_not_optimize(lhs_bitset);
-            const auto out = (lhs_bitset == lhs_bitset);
+            bitcal::bench::do_not_optimize(equal_bitset);
+            const auto out = (lhs_bitset == equal_bitset);
             bitcal::bench::do_not_optimize(out);
         });
 
     append_row(
-        "is_zero",
+        "equals(first-diff)",
         [&] {
             bitcal::bench::do_not_optimize(lhs_block);
-            const auto out = bitcal::is_zero(lhs_block.view());
+            bitcal::bench::do_not_optimize(first_diff_block);
+            const auto out = bitcal::equals(lhs_block.view(), first_diff_block.view());
             bitcal::bench::do_not_optimize(out);
         },
         [&] {
             bitcal::bench::do_not_optimize(lhs_bitset);
-            const auto out = lhs_bitset.none();
+            bitcal::bench::do_not_optimize(first_diff_bitset);
+            const auto out = (lhs_bitset == first_diff_bitset);
+            bitcal::bench::do_not_optimize(out);
+        });
+
+    append_row(
+        "equals(last-diff)",
+        [&] {
+            bitcal::bench::do_not_optimize(lhs_block);
+            bitcal::bench::do_not_optimize(last_diff_block);
+            const auto out = bitcal::equals(lhs_block.view(), last_diff_block.view());
+            bitcal::bench::do_not_optimize(out);
+        },
+        [&] {
+            bitcal::bench::do_not_optimize(lhs_bitset);
+            bitcal::bench::do_not_optimize(last_diff_bitset);
+            const auto out = (lhs_bitset == last_diff_bitset);
+            bitcal::bench::do_not_optimize(out);
+        });
+
+    append_row(
+        "is_zero(all-zero)",
+        [&] {
+            bitcal::bench::do_not_optimize(zero_block);
+            const auto out = bitcal::is_zero(zero_block.view());
+            bitcal::bench::do_not_optimize(out);
+        },
+        [&] {
+            bitcal::bench::do_not_optimize(zero_bitset);
+            const auto out = zero_bitset.none();
+            bitcal::bench::do_not_optimize(out);
+        });
+
+    append_row(
+        "is_zero(first-set)",
+        [&] {
+            bitcal::bench::do_not_optimize(first_block);
+            const auto out = bitcal::is_zero(first_block.view());
+            bitcal::bench::do_not_optimize(out);
+        },
+        [&] {
+            bitcal::bench::do_not_optimize(first_bitset);
+            const auto out = first_bitset.none();
+            bitcal::bench::do_not_optimize(out);
+        });
+
+    append_row(
+        "is_zero(last-set)",
+        [&] {
+            bitcal::bench::do_not_optimize(last_block);
+            const auto out = bitcal::is_zero(last_block.view());
+            bitcal::bench::do_not_optimize(out);
+        },
+        [&] {
+            bitcal::bench::do_not_optimize(last_bitset);
+            const auto out = last_bitset.none();
             bitcal::bench::do_not_optimize(out);
         });
 
@@ -189,12 +273,12 @@ void append_retained_cases(bitcal::bench::benchmark_report& report) {
         "shift_left",
         [&] {
             bitcal::bench::do_not_optimize(lhs_block);
-            const auto out = bitcal::shift_left(lhs_block, kShiftCount);
+            const auto out = bitcal::shift_left(lhs_block, g_shift_count);
             bitcal::bench::do_not_optimize(out);
         },
         [&] {
             bitcal::bench::do_not_optimize(lhs_bitset);
-            const auto out = lhs_bitset << kShiftCount;
+            const auto out = lhs_bitset << g_shift_count;
             bitcal::bench::do_not_optimize(out);
         });
 
@@ -202,12 +286,12 @@ void append_retained_cases(bitcal::bench::benchmark_report& report) {
         "shift_right",
         [&] {
             bitcal::bench::do_not_optimize(lhs_block);
-            const auto out = bitcal::shift_right(lhs_block, kShiftCount);
+            const auto out = bitcal::shift_right(lhs_block, g_shift_count);
             bitcal::bench::do_not_optimize(out);
         },
         [&] {
             bitcal::bench::do_not_optimize(lhs_bitset);
-            const auto out = lhs_bitset >> kShiftCount;
+            const auto out = lhs_bitset >> g_shift_count;
             bitcal::bench::do_not_optimize(out);
         });
 }
@@ -264,6 +348,7 @@ int main(int argc, char** argv) {
     append_retained_cases<128>(report);
     append_retained_cases<192>(report);
     append_retained_cases<256>(report);
+    append_retained_cases<320>(report);
     append_retained_cases<512>(report);
 
     print_report(report);

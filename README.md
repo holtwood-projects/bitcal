@@ -60,7 +60,7 @@ int main() {
 
 > **调用形态**：返回型算法（`bit_and` / `bit_or` / `bit_xor` / `bit_andnot` / `shift_left` / `shift_right`）有两套重载：
 > - 静态宽度形态：`bit_and(lhs_words, rhs_words)` -- 接 `std::span<const uint64_t, N>` / `std::array` / C 数组，宽度从 extent 推导，宽度错配是编译错误
-> - 拥有型形态：`bit_and(lhs, rhs)` -- 接 `bit_block<Bits>`，CTAD 推导
+> - 拥有型形态：`bit_and(lhs, rhs)` -- 接 `bit_block<Bits>`，Bits 由函数模板实参推导
 >
 > 原地算法（`*_into`）与查询算法（`equals` / `is_zero` / `popcount`）只接视图，`bit_view` 隐式转 `const_bit_view`，无需重载。
 
@@ -70,11 +70,11 @@ int main() {
 
 | 类型 | 说明 |
 |------|------|
-| `bit_block<Bits>` | 拥有固定宽度位存储。`Bits >= 64` 且为 64 的倍数（如 64、128、192、256、512） |
+| `bit_block<Bits>` | 拥有固定宽度位存储。`Bits >= 64` 且为 64 的倍数（如 64、128、192、256、320、384、512） |
 | `bit_view` | 非拥有可变视图 |
 | `const_bit_view` | 非拥有只读视图 |
 
-> **宽度约束说明**：`Bits % 64 == 0` 是硬约束，刻意只服务 64 倍数宽度场景（SHA 指纹、AES 块、SIMD 字块等）。不覆盖任意位宽需求（如 Curve25519 的 255 位、Bloom filter 的 `k*m` 变宽、位图索引的尾字非对齐）。原因：字宽对齐是 SIMD 字打包与零跨字位偏移分支的前提，破坏它会动摇当前性能模型。
+> **宽度约束说明**：`Bits % 64 == 0` 是硬约束，刻意只服务 64 倍数宽度场景（SHA 指纹、AES 块、SIMD 字块等）。不覆盖任意位宽需求（如 Curve25519 的 255 位、Bloom filter 的 `k*m` 变宽、位图索引的尾字非对齐）。原因：64 位字粒度是 SIMD 字打包与零跨字位偏移分支的前提，破坏它会动摇当前性能模型。
 
 ### 算法
 
@@ -82,8 +82,8 @@ int main() {
 |------|------|
 | 位运算 | `bit_and()`, `bit_or()`, `bit_xor()`, `bit_andnot()` |
 | 原地位运算 | `and_into()`, `or_into()`, `xor_into()`, `andnot_into()` |
-| 查询 | `equals()`, `is_zero()`, `popcount()` |
-| 移位 | `shift_left()`, `shift_right()` |
+| 查询（constexpr） | `equals()`, `is_zero()`, `popcount()` |
+| 移位（constexpr） | `shift_left()`, `shift_right()` |
 
 > **契约说明**：返回型算法取静态宽度 word range，宽度错配是编译错误；`*_into()` 要求视图宽度匹配，宽度不一致在 Release 下为未定义行为（Debug 下 `assert` 触发）；`equals()` 在宽度不一致时返回 `false`。
 >
@@ -93,13 +93,14 @@ int main() {
 
 x86-64：`scalar` / `avx2`（编译期由 `BITCAL_HAS_AVX2` 固定，无运行时选择）
 
-- AVX2 build：`-mavx2`（或 `-march=native`），4 字及以上（`>= 256` 位）的二元位运算走 `__m256i` 路径；`>= 256` 位 `bit_block` 的存储按 32 字节对齐（存储保证，非正确性前提——内核使用 unaligned load/store，见 `NOTES.md`）。
-- Scalar build：`-mno-avx2` 或不开启 `BITCAL_NATIVE_ARCH`，所有宽度走标量循环，自然对齐。
+- AVX2 build：`-mavx2`（或 `-march=native`），4 字及以上（`>= 256` 位）的二元位运算走 `__m256i` 路径；`shift` 与查询为 scalar constexpr。
+- `bit_block<Bits>` 的 `sizeof` 始终等于 `word_count * 8`。AVX2 下仅当 `Bits >= 256` 且 `Bits % 256 == 0` 时额外保证 32 字节对齐；此时对齐不会引入填充，320/384/448 等宽度使用自然对齐。
+- Scalar build：显式 `-mno-avx2`，所有宽度走标量循环，自然对齐。`BITCAL_NATIVE_ARCH=OFF` 只表示不追加 `-march=native`，不保证关闭 AVX2。
 
 AArch64：`scalar` / `neon`（编译期由 `BITCAL_HAS_NEON` 固定，无运行时选择）
 
 - NEON build：AArch64 默认启用（编译器定义 `__ARM_NEON`），2 字及以上（`>= 128` 位）的二元位运算走 `uint64x2_t` 路径，尾部走 scalar。
-- NEON 内核使用 unaligned `vld1q` / `vst1q`，不要求 16 字节对齐；`bit_block` 保持 `uint64_t` 自然对齐。
+- NEON 内核使用 unaligned `vld1q` / `vst1q`，不要求 16 字节对齐；`bit_block` 保持 `uint64_t` 自然对齐，`sizeof` 同样等于 `word_count * 8`。
 - 查询算法（`equals` / `is_zero` / `popcount`）在两种架构上都走 scalar 循环；`NOTES.md` 记录了不做 SIMD 查询的取舍。
 
 > **编译选项一致性**：后端在编译期固定且库为 header-only，同一程序的所有翻译单元必须以一致的架构与 SIMD 编译选项构建。混用（如部分 TU 带 `-mavx2`、部分不带）会使 inline 内核在不同 TU 中定义不一致，构成 ODR 违规——链接器可能任意保留其中一版内核，导致无声的性能劣化。

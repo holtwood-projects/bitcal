@@ -16,6 +16,14 @@
 
 static_assert(std::is_default_constructible_v<bitcal::bit_block<256>>);
 
+// 对齐只在不会引入填充时启用，因此 sizeof 始终等于 payload。
+static_assert(sizeof(bitcal::bit_block<256>) == 32);
+static_assert(sizeof(bitcal::bit_block<320>) == 40);
+static_assert(sizeof(bitcal::bit_block<384>) == 48);
+static_assert(sizeof(bitcal::bit_block<448>) == 56);
+static_assert(sizeof(bitcal::bit_block<512>) == 64);
+static_assert(sizeof(bitcal::bit_block<1024>) == 128);
+
 // 公开契约验证：核心类型经 umbrella 头文件可访问
 static_assert(std::is_same_v<decltype(std::declval<bitcal::bit_block<256>>().view()), bitcal::bit_view>);
 static_assert(std::is_same_v<decltype(std::declval<const bitcal::bit_block<256>>().view()), bitcal::const_bit_view>);
@@ -284,7 +292,7 @@ BITCAL_TEST_CASE(test_block_storage_alignment) {
     const auto address = reinterpret_cast<std::uintptr_t>(block.view().data());
 
 #if BITCAL_HAS_AVX2
-    // AVX2 构建下 256 位及以上块：32 字节对齐是存储保证
+    // AVX2 构建下 256 位倍数块：32 字节对齐是存储保证
     // （内核用 unaligned load，故非正确性前提）。
     BITCAL_ASSERT_EQ(address % std::uintptr_t{32}, std::uintptr_t{0});
 #else
@@ -445,10 +453,22 @@ BITCAL_TEST_CASE(test_equals_returns_false_for_mismatched_view_lengths) {
     return true;
 }
 
-BITCAL_TEST_CASE(test_block_uses_optimal_alignment_per_width) {
-    BITCAL_ASSERT_EQ(alignof(bitcal::bit_block<128>), bitcal::get_optimal_alignment<128>());
-    BITCAL_ASSERT_EQ(alignof(bitcal::bit_block<256>), bitcal::get_optimal_alignment<256>());
-    BITCAL_ASSERT_EQ(alignof(bitcal::bit_block<512>), bitcal::get_optimal_alignment<512>());
+BITCAL_TEST_CASE(test_block_uses_expected_alignment_per_width) {
+    BITCAL_ASSERT_EQ(alignof(bitcal::bit_block<128>), alignof(std::uint64_t));
+    BITCAL_ASSERT_EQ(alignof(bitcal::bit_block<320>), alignof(std::uint64_t));
+    BITCAL_ASSERT_EQ(alignof(bitcal::bit_block<384>), alignof(std::uint64_t));
+    BITCAL_ASSERT_EQ(alignof(bitcal::bit_block<448>), alignof(std::uint64_t));
+
+#if BITCAL_HAS_AVX2
+    BITCAL_ASSERT_EQ(alignof(bitcal::bit_block<256>), std::size_t{32});
+    BITCAL_ASSERT_EQ(alignof(bitcal::bit_block<512>), std::size_t{32});
+    BITCAL_ASSERT_EQ(alignof(bitcal::bit_block<1024>), std::size_t{32});
+#else
+    BITCAL_ASSERT_EQ(alignof(bitcal::bit_block<256>), alignof(std::uint64_t));
+    BITCAL_ASSERT_EQ(alignof(bitcal::bit_block<512>), alignof(std::uint64_t));
+    BITCAL_ASSERT_EQ(alignof(bitcal::bit_block<1024>), alignof(std::uint64_t));
+#endif
+
     return true;
 }
 
@@ -607,15 +627,59 @@ BITCAL_TEST_CASE(test_random_queries_match_reference_model_512) {
     return true;
 }
 
-BITCAL_TEST_CASE(test_equals_256_and_512) {
-    // 256 位（4 word）：word(0..2) 相同、word(3) 不同，覆盖块内部分相等的边界。
+template <std::size_t Bits>
+bool check_query_patterns() {
+    using words = std::array<std::uint64_t, Bits / 64>;
+
+    const words zero_words{};
+    words first_words{};
+    first_words.front() = 1ULL;
+    words last_words{};
+    last_words.back() = 1ULL << 63;
+
+    const auto zero = bitcal::bit_block<Bits>::from_words(zero_words);
+    const auto first = bitcal::bit_block<Bits>::from_words(first_words);
+    const auto last = bitcal::bit_block<Bits>::from_words(last_words);
+    const auto first_copy = bitcal::bit_block<Bits>::from_words(first_words);
+
+    BITCAL_ASSERT_TRUE(bitcal::is_zero(zero.view()));
+    BITCAL_ASSERT_TRUE(!bitcal::is_zero(first.view()));
+    BITCAL_ASSERT_TRUE(!bitcal::is_zero(last.view()));
+    BITCAL_ASSERT_EQ(bitcal::popcount(zero.view()), std::uint64_t{0});
+    BITCAL_ASSERT_EQ(bitcal::popcount(first.view()), std::uint64_t{1});
+    BITCAL_ASSERT_EQ(bitcal::popcount(last.view()), std::uint64_t{1});
+
+    BITCAL_ASSERT_TRUE(bitcal::equals(first.view(), first_copy.view()));
+    BITCAL_ASSERT_TRUE(!bitcal::equals(first.view(), last.view()));
+
+    auto first_diff_words = first_words;
+    first_diff_words.front() ^= 1ULL;
+    auto last_diff_words = first_words;
+    last_diff_words.back() ^= 1ULL;
+    const auto first_diff = bitcal::bit_block<Bits>::from_words(first_diff_words);
+    const auto last_diff = bitcal::bit_block<Bits>::from_words(last_diff_words);
+
+    BITCAL_ASSERT_TRUE(!bitcal::equals(first.view(), first_diff.view()));
+    BITCAL_ASSERT_TRUE(!bitcal::equals(first.view(), last_diff.view()));
+    return true;
+}
+
+BITCAL_TEST_CASE(test_queries_cover_tail_widths) {
+    const bool tail_320 = check_query_patterns<320>();
+    const bool tail_384 = check_query_patterns<384>();
+    return tail_320 && tail_384;
+}
+
+BITCAL_TEST_CASE(test_equals_full_scan_256_and_512) {
+    // 256 位（4 word）：word(0..2) 相同、word(3) 不同，覆盖完整扫描的部分相等边界。
     {
         const std::array<std::uint64_t, 4> a{0xAAULL, 0xBBULL, 0xCCULL, 0xDDULL};
         const std::array<std::uint64_t, 4> b{0xAAULL, 0xBBULL, 0xCCULL, 0xEEULL};
         const auto ba = bitcal::bit_block<256>::from_words(a);
+        const auto ba_copy = bitcal::bit_block<256>::from_words(a);
         const auto bb = bitcal::bit_block<256>::from_words(b);
 
-        BITCAL_ASSERT_TRUE(bitcal::equals(ba.view(), ba.view()));
+        BITCAL_ASSERT_TRUE(bitcal::equals(ba.view(), ba_copy.view()));
         BITCAL_ASSERT_TRUE(!bitcal::equals(ba.view(), bb.view()));
     }
 
@@ -624,9 +688,10 @@ BITCAL_TEST_CASE(test_equals_256_and_512) {
         const std::array<std::uint64_t, 8> c{1ULL, 2ULL, 3ULL, 4ULL, 5ULL, 6ULL, 7ULL, 8ULL};
         const std::array<std::uint64_t, 8> d{1ULL, 2ULL, 3ULL, 4ULL, 5ULL, 6ULL, 7ULL, 9ULL};
         const auto bc = bitcal::bit_block<512>::from_words(c);
+        const auto bc_copy = bitcal::bit_block<512>::from_words(c);
         const auto bd = bitcal::bit_block<512>::from_words(d);
 
-        BITCAL_ASSERT_TRUE(bitcal::equals(bc.view(), bc.view()));
+        BITCAL_ASSERT_TRUE(bitcal::equals(bc.view(), bc_copy.view()));
         BITCAL_ASSERT_TRUE(!bitcal::equals(bc.view(), bd.view()));
     }
 
@@ -682,6 +747,75 @@ BITCAL_TEST_CASE(test_random_bit_andnot_matches_reference_model_256) {
     }
 
     return true;
+}
+
+template <std::size_t Bits>
+bool check_random_binary_ops() {
+    for (const auto& tc : bitcal::test::make_random_binary_cases<Bits>(0xB17CA1ULL + Bits, 64)) {
+        const auto and_actual = bitcal::bit_and(tc.lhs, tc.rhs);
+        const auto or_actual = bitcal::bit_or(tc.lhs, tc.rhs);
+        const auto xor_actual = bitcal::bit_xor(tc.lhs, tc.rhs);
+        const auto andnot_actual = bitcal::bit_andnot(tc.lhs, tc.rhs);
+        const auto and_expected = bitcal::test::reference_bit_and<Bits>(tc.lhs_words, tc.rhs_words);
+        const auto or_expected = bitcal::test::reference_bit_or<Bits>(tc.lhs_words, tc.rhs_words);
+        const auto xor_expected = bitcal::test::reference_bit_xor<Bits>(tc.lhs_words, tc.rhs_words);
+        const auto andnot_expected = bitcal::test::reference_bit_andnot<Bits>(tc.lhs_words, tc.rhs_words);
+
+        for (std::size_t i = 0; i < bitcal::bit_block<Bits>::word_count; ++i) {
+            BITCAL_ASSERT_EQ(and_actual.word(i), and_expected[i]);
+            BITCAL_ASSERT_EQ(or_actual.word(i), or_expected[i]);
+            BITCAL_ASSERT_EQ(xor_actual.word(i), xor_expected[i]);
+            BITCAL_ASSERT_EQ(andnot_actual.word(i), andnot_expected[i]);
+        }
+    }
+
+    return true;
+}
+
+BITCAL_TEST_CASE(test_random_binary_ops_match_reference_model_tail_widths) {
+    const bool tail_320 = check_random_binary_ops<320>();
+    const bool tail_384 = check_random_binary_ops<384>();
+    return tail_320 && tail_384;
+}
+
+template <std::size_t Bits>
+bool check_into_supports_alias() {
+    using words = std::array<std::uint64_t, Bits / 64>;
+
+    words lhs_words{};
+    words rhs_words{};
+    for (std::size_t i = 0; i < lhs_words.size(); ++i) {
+        lhs_words[i] = 0x0123456789ABCDEFULL * (i + 1);
+        rhs_words[i] = 0xFEDCBA9876543210ULL ^ (i * 0x9E3779B97F4A7C15ULL);
+    }
+
+    const auto lhs = bitcal::bit_block<Bits>::from_words(lhs_words);
+    const auto rhs = bitcal::bit_block<Bits>::from_words(rhs_words);
+    const auto expected_and = bitcal::bit_and(lhs, rhs);
+    const auto expected_andnot = bitcal::bit_andnot(lhs, rhs);
+
+    auto and_lhs_out = lhs;
+    bitcal::and_into(and_lhs_out.view(), rhs.view(), and_lhs_out.view());
+    BITCAL_ASSERT_TRUE(bitcal::equals(and_lhs_out.view(), expected_and.view()));
+
+    auto and_rhs_out = rhs;
+    bitcal::and_into(lhs.view(), and_rhs_out.view(), and_rhs_out.view());
+    BITCAL_ASSERT_TRUE(bitcal::equals(and_rhs_out.view(), expected_and.view()));
+
+    auto andnot_lhs_out = lhs;
+    bitcal::andnot_into(andnot_lhs_out.view(), rhs.view(), andnot_lhs_out.view());
+    BITCAL_ASSERT_TRUE(bitcal::equals(andnot_lhs_out.view(), expected_andnot.view()));
+
+    auto andnot_rhs_out = rhs;
+    bitcal::andnot_into(lhs.view(), andnot_rhs_out.view(), andnot_rhs_out.view());
+    BITCAL_ASSERT_TRUE(bitcal::equals(andnot_rhs_out.view(), expected_andnot.view()));
+    return true;
+}
+
+BITCAL_TEST_CASE(test_into_supports_alias_for_tail_widths) {
+    const bool tail_320 = check_into_supports_alias<320>();
+    const bool tail_384 = check_into_supports_alias<384>();
+    return tail_320 && tail_384;
 }
 
 BITCAL_TEST_CASE(test_bit_block_64_basic_ops) {
@@ -778,7 +912,7 @@ static_assert(std::is_same_v<decltype(bitcal::equals(std::declval<bitcal::const_
                                                      std::declval<bitcal::const_bit_view>())),
                              bool>);
 
-// CTAD 重载：Bits 从 bit_block<Bits> 推导
+// bit_block 重载：Bits 从函数模板实参推导
 static_assert(std::is_same_v<decltype(bitcal::bit_and(std::declval<bitcal::bit_block<256>>(),
                                                       std::declval<bitcal::bit_block<256>>())),
                              bitcal::bit_block<256>>);
@@ -843,7 +977,7 @@ BITCAL_TEST_CASE(test_block_overload_matches_span_form) {
            bitcal::equals(via_span_shr.view(), via_block_shr.view());
 }
 
-BITCAL_TEST_CASE(test_ctad_bit_block_overload_runtime) {
+BITCAL_TEST_CASE(test_bit_block_overload_runtime) {
     std::array<std::uint64_t, 4> a_words{0xDEADBEEFCAFEBABEULL, 0x0123456789ABCDEFULL, 0, 0};
     std::array<std::uint64_t, 4> b_words{0xFFFFFFFFFFFFFFFFULL, 0x0000000000000000ULL, 0, 0};
 

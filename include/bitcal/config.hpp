@@ -51,12 +51,13 @@
 
 namespace bitcal {
 
-// bit_block 的存储对齐。AVX2 构建下 >= 256 位宽度用 32 字节对齐；NEON 与
-// scalar 构建用 uint64 自然对齐。NEON 内核使用 vld1q/vst1q，不要求 16 字节
-// 对齐，因此不需要改变 bit_block 的存储布局。
-template <size_t Bits>
-constexpr size_t get_optimal_alignment() noexcept {
-    if constexpr (Bits >= 256 && BITCAL_HAS_AVX2)
+// bit_block 的存储对齐。AVX2 构建下，仅当 Bits >= 256 且为 256 的倍数时用
+// 32 字节对齐；此时 size 本身就是 32 的倍数，对齐不会引入尾部填充。其它宽度
+// 用 uint64 自然对齐，保证 sizeof(bit_block<Bits>) 始终等于 word_count * 8。
+// NEON 内核使用 vld1q/vst1q，不要求 16 字节对齐，因此 NEON 构建也保持自然对齐。
+template <std::size_t Bits>
+constexpr std::size_t get_optimal_alignment() noexcept {
+    if constexpr (Bits >= 256 && Bits % 256 == 0 && BITCAL_HAS_AVX2)
         return 32;
     else
         return alignof(std::uint64_t);

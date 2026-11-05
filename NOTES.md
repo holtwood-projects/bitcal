@@ -14,11 +14,11 @@
 
 不模板化视图本身的原因不变：会使 `*_into` 失去“不关心宽度”的简洁性。静态宽度形态在不触动视图的前提下拿回编译期宽度安全，两类 API 各司其职。
 
-### `bit_block` 对齐：AVX2 32 字节，NEON / scalar 自然对齐
+### AVX2 构建下，32 字节对齐只在不会引入填充时启用
 
-`bit_block<Bits>` 在 `Bits >= 256 && BITCAL_HAS_AVX2` 时 `alignas(32)`，但 AVX2 内核用 `_mm256_loadu_si256` / `_mm256_storeu_si256`（不要求对齐）。对齐是 `bit_block` 自身存储的保证；unaligned load 为兼容外部未对齐 `bit_view` 存储。两者不矛盾：算法必须对任意对齐的视图工作。
+`bit_block<Bits>` 的 `sizeof` 始终等于 `word_count * 8`。AVX2 构建下仅当 `Bits >= 256` 且 `Bits % 256 == 0` 时 `alignas(32)`；此时 size 本身就是 32 的倍数，对齐不增加填充。320/384/448 等非 4 字倍数宽度使用自然对齐，分别消除 24/16/8 字节尾部填充。
 
-AArch64 的 NEON 内核使用 `vld1q_u64` / `vst1q_u64`，同样不要求 16 字节对齐，因此 `bit_block` 在 NEON 构建下保持 `uint64_t` 自然对齐，不引入新的存储布局。
+AVX2 内核仍用 `_mm256_loadu_si256` / `_mm256_storeu_si256`：对齐是存储优化，不是正确性前提，算法必须对任意对齐的 `bit_view` 工作。AArch64 的 NEON 内核使用 `vld1q_u64` / `vst1q_u64`，同样不要求 16 字节对齐，因此 NEON 与 scalar 构建保持 `uint64_t` 自然对齐，不引入新的存储布局。
 
 ### AArch64 NEON 只覆盖二元位运算
 
@@ -32,7 +32,7 @@ AArch64 默认具备 NEON（编译器定义 `__ARM_NEON`），因此 ARM64 的 `
 
 ### 查询算法统一走 scalar
 
-`popcount` 本来就是逐字 `std::popcount` 循环；`is_zero` 和 `equals` 的 AVX2 分派已删除，统一改为逐字循环。
+`popcount` 本来就是逐字 `std::popcount` 循环；`is_zero` 和 `equals` 的 AVX2 分派已删除，统一改为逐字循环。`benchmark_compare` 覆盖全零/首字/末字、相等/首字不同/末字不同模式，避免只测首字提前返回。
 
 4.1.0 曾为 popcount 引入 AVX2 LUT 方案（拆 nibble + `_mm256_shuffle_epi8` 查表 + `_mm256_sad_epu8` 归约），`benchmark_compare` 实测将其证伪（AVX2 + POPCNT 机器，中位数）：
 
@@ -56,7 +56,7 @@ AArch64 默认具备 NEON（编译器定义 `__ARM_NEON`），因此 ARM64 的 `
 
 ### 亚纳秒基准在高负载机器上不可信
 
-`benchmark_compare` 用“每样本多次迭代取中位数”，且每对场景先测 BitCal 后测 `std::bitset`。在负载波动的共享机器上，亚纳秒级操作（如 `popcount<128>`）的比值会系统性失真：负载尖峰优先击中先测一方，中位数无法剔除持续数百毫秒的尖峰。实证：`is_zero<512>` 代码未变，相邻两轮比值在 0.50x 与 1.16x 之间摆动。
+`benchmark_compare` 用“每样本多次迭代，报告 min（同时保留 median）”，且每对场景先测 BitCal 后测 `std::bitset`。在负载波动的共享机器上，亚纳秒级操作（如 `popcount<128>`）的比值会系统性失真：负载尖峰优先击中先测一方，中位数无法剔除持续数百毫秒的尖峰。实证：`is_zero<512>` 代码未变，相邻两轮比值在 0.50x 与 1.16x 之间摆动。
 
 解读/复测亚纳秒行时：绑定 CPU（`taskset -c`）并用 min-of-N（而非 median-of-samples）；或只关注 ≥10ns 量级的行。本轮 popcount LUT 证伪结论不受影响（差距为 2~3 倍且机制上 LUT 指令数更多，不依赖亚纳秒精度）。
 

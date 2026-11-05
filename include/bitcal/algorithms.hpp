@@ -4,6 +4,7 @@
 #include "detail/word_ops.hpp"
 
 #include <array>
+#include <iterator>
 #include <span>
 #include <type_traits>
 
@@ -137,7 +138,7 @@ template <detail::static_word_range Words>
         });
 }
 
-// --- bit_block overloads (CTAD on Bits) -------------------------------------
+// --- bit_block overloads (Bits deduced from function arguments) -------------
 // 静态宽度形态从 range extent 推导宽度；bit_block 重载再省一步 .words()：
 //
 //     auto c = bit_and(a.words(), b.words());   // 静态宽度形态（std::array / C 数组 / span 同理）
