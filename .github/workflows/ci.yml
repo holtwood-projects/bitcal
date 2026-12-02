@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [master, main]
+    branches: [main]
     paths:
       - "include/**"
       - "tests/**"
@@ -16,7 +16,7 @@ on:
       - ".clang-format"
       - ".clang-tidy"
   pull_request:
-    branches: [master, main]
+    branches: [main]
     paths:
       - "include/**"
       - "tests/**"
