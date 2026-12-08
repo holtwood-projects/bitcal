@@ -1,5 +1,6 @@
 #include "benchmark_harness.hpp"
 
+#include <cstddef>
 #include <cstdint>
 
 #include <array>
@@ -14,9 +15,6 @@
 
 namespace {
 
-constexpr std::size_t kWarmupIterations = 100;
-constexpr std::size_t kSamples = 25;
-constexpr std::size_t kIterationsPerSample = 5000;
 // volatile：让 shift count 保持运行时值，避免 inline 后被常量折叠成专用路径。
 const volatile std::size_t g_shift_count = 65;
 
@@ -25,8 +23,8 @@ using word_array = std::array<std::uint64_t, Bits / 64>;
 
 void print_header() {
     std::cout << "\n";
-    std::cout << "| Operation               | BitCal min (ns) | std::bitset min (ns) | Ratio   |\n";
-    std::cout << "|-------------------------|-----------------|----------------------|---------|\n";
+    std::cout << "| Operation               | BitCal min (ns) | std::bitset min (ns) | std/BitCal |\n";
+    std::cout << "|-------------------------|-----------------|----------------------|------------|\n";
 }
 
 void print_row(const std::string& op, const bitcal::bench::sample_summary& bitcal_summary,
@@ -34,7 +32,7 @@ void print_row(const std::string& op, const bitcal::bench::sample_summary& bitca
     const auto ratio = bitcal_summary.min_ns == 0.0 ? 0.0 : (std_summary.min_ns / bitcal_summary.min_ns);
     std::cout << "| " << std::left << std::setw(24) << op << "| " << std::right << std::setw(17) << std::fixed
               << std::setprecision(2) << bitcal_summary.min_ns << " | " << std::setw(22) << std_summary.min_ns << " | "
-              << std::setw(7) << std::setprecision(2) << ratio << "x |\n";
+              << std::setw(9) << std::setprecision(2) << ratio << "x |\n";
 }
 
 template <std::size_t Bits>
@@ -107,8 +105,11 @@ void append_retained_cases(bitcal::bench::benchmark_report& report) {
         bitcal::bench::comparison_row row{};
         row.operation = op;
         row.bits = Bits;
-        row.bitcal = bitcal::bench::measure_ns(bitcal_fn, kWarmupIterations, kSamples, kIterationsPerSample);
-        row.std_bitset = bitcal::bench::measure_ns(std_fn, kWarmupIterations, kSamples, kIterationsPerSample);
+        const auto measurements = bitcal::bench::measure_pair_ns(
+            bitcal_fn, std_fn, bitcal::bench::default_warmup_iterations, bitcal::bench::default_samples,
+            bitcal::bench::default_iterations_per_sample);
+        row.bitcal = measurements.first;
+        row.std_bitset = measurements.second;
         report.scenarios.push_back(row);
     };
 
@@ -339,9 +340,9 @@ int main(int argc, char** argv) {
 
     bitcal::bench::benchmark_report report{};
     report.metadata.profile = std::string("retained-") + bitcal::bench::active_backend_name();
-    report.metadata.warmup_iterations = kWarmupIterations;
-    report.metadata.samples = kSamples;
-    report.metadata.iterations_per_sample = kIterationsPerSample;
+    report.metadata.warmup_iterations = bitcal::bench::default_warmup_iterations;
+    report.metadata.samples = bitcal::bench::default_samples;
+    report.metadata.iterations_per_sample = bitcal::bench::default_iterations_per_sample;
     report.environment.backend = bitcal::bench::active_backend_name();
     report.environment.cpu = bitcal::bench::detect_cpu_model();
 

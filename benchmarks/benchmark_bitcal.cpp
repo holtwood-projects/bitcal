@@ -1,5 +1,6 @@
 #include "benchmark_harness.hpp"
 
+#include <cstddef>
 #include <cstdint>
 
 #include <iomanip>
@@ -9,11 +10,6 @@
 #include <bitcal/bitcal.hpp>
 
 namespace {
-
-// 与 benchmark_compare 使用同一测量剖面，使两个可执行文件的基线数字可直接互比。
-constexpr std::size_t kWarmupIterations = 100;
-constexpr std::size_t kSamples = 25;
-constexpr std::size_t kIterationsPerSample = 5000;
 
 template <std::size_t Bits>
 void fill_random(bitcal::bit_block<Bits>& block, std::mt19937_64& rng) {
@@ -40,7 +36,8 @@ void run_bit_and_benchmark(const char* label, std::mt19937_64& rng) {
             auto out = bitcal::bit_and(lhs, rhs);
             bitcal::bench::do_not_optimize(out);
         },
-        kWarmupIterations, kSamples, kIterationsPerSample);
+        bitcal::bench::default_warmup_iterations, bitcal::bench::default_samples,
+        bitcal::bench::default_iterations_per_sample);
 
     std::cout << label << ": min " << std::fixed << std::setprecision(2) << summary.min_ns << " ns/op (median "
               << summary.median_ns << ", cv " << summary.cv << ")" << std::endl;
@@ -50,7 +47,8 @@ void run_all_benchmarks() {
     std::mt19937_64 rng(42);
 
     std::cout << "=== BitCal benchmark baseline ===" << std::endl;
-    std::cout << "profile: warmup " << kWarmupIterations << ", " << kSamples << " samples x " << kIterationsPerSample
+    std::cout << "profile: warmup " << bitcal::bench::default_warmup_iterations << ", "
+              << bitcal::bench::default_samples << " samples x " << bitcal::bench::default_iterations_per_sample
               << " iterations" << std::endl;
     run_bit_and_benchmark<128>("bit_and<128>", rng);
     run_bit_and_benchmark<256>("bit_and<256>", rng);
