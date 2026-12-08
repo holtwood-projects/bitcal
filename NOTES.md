@@ -12,7 +12,9 @@
 
 `bit_view` 采用与指针 / `std::span` 一致的浅 const：`const bit_view` 不冻结被引用的字存储，只读语义由 `const_bit_view` 表达。这样不会发明第三套 const 规则；`const bit_block` 仍只产生 `const_bit_view`，所有权边界的 const 语义不被绕过。
 
-返回型算法（`bit_*` / `shift_*`）取静态宽度 word range（`std::span<const uint64_t, N>` / `std::array` / C 数组，`static_word_range` concept 约束）：宽度从 extent 推导，无需手写模板参数，宽度错配是编译错误。4.1.0 及更早的视图形态（手写 `<Bits>`、Release 下宽度错配 UB）已移除。
+返回型算法（`bit_*` / `shift_*`）取静态宽度 word range：`bit_block` / `std::array` / C 数组 / 静态 `std::span` 经 `static_word_range` concept 统一约束，宽度从 extent 推导，可自由混用，宽度错配是编译错误。4.1.0 及更早的视图形态（手写 `<Bits>`、Release 下宽度错配 UB）已移除。
+
+统一协议替代重载转发：`bit_block` 借 `data()` 成员满足 `std::data` 协议，与数组 / span 走同一条泛型路径。此前每个返回型算法要为拥有型单写一条转发重载（6 条纯转发样板），协议化后新增算法零额外样板；`shift` 顺带删除 `count >= 宽度` 短路特判——融合内核对任意 count 由公式天然正确，特判只优化退化输入，与内核“无需特判”的设计矛盾。
 
 不模板化视图本身的原因不变：会使 `*_into` 失去“不关心宽度”的简洁性。静态宽度形态在不触动视图的前提下拿回编译期宽度安全，两类 API 各司其职。
 

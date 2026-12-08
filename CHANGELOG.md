@@ -9,6 +9,21 @@
 
 ## [未发布]
 
+### ♻️ 重构
+
+- 返回型算法统一为单一静态宽度协议：`bit_block` 经新增 `data()` 成员满足 `std::data` 协议，与 `std::array` / C 数组 / 静态 `std::span` 走同一条泛型路径，删除 6 条拥有型转发重载与 `as_word_span` / `compose_binary_block` / `compose_shifted_block` 三层间接、`ShiftOp` lambda 路由；混合形态（如 `bit_and(block, words)`）自然可用，新增算法不再需要转发样板。未文档化的显式模板实参形态 `bit_and<256>(block, block)` 随重载删除不再可用
+- `shift_left` / `shift_right` 删除 `count >= 宽度` 短路特判：融合内核对任意 count 由公式天然正确（越界项取 0），特判只优化退化输入，与内核“无需特判”的设计矛盾
+- benchmark harness 删除 `bench::active_backend_name()` 纯包装（与库变量同名的零收益间接层），两处调用改用 `bitcal::active_backend_name`；`benchmark_compare` 删除 `to_block` 纯转发，直接调用 `bit_block::from_words`
+- CMake 删除 `BITCAL_SIMD_FLAGS` 变量间接层，dev 目标按 `BITCAL_NATIVE_ARCH` 直接加 `-march=native`，消除变量与双重条件判断
+
+### 🧪 测试
+
+- 静态宽度协议契约断言补 `bit_block` 正向参与；`test_block_overload_matches_span_form` / `test_bit_block_overload_runtime` 更名去“重载”表述，并补拥有型与数组混合形态的值等价覆盖
+
+### 📚 文档
+
+- README 调用形态从“两套重载”改写为统一静态宽度协议（任意静态宽度 word 存储可自由混用），成员表补 `block.data()`；NOTES 记录统一协议替代重载转发与 shift 特判删除的设计依据
+
 ## [4.3.0] - 2026-12-08
 
 ### 💥 破坏性变更

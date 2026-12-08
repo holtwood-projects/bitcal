@@ -49,7 +49,7 @@ int main() {
     const auto lhs = bitcal::bit_block<256>::from_words(lhs_words);
     const auto rhs = bitcal::bit_block<256>::from_words(rhs_words);
 
-    // bit_block 重载：Bits 自动推导，省去 <256> 与 .view()
+    // 宽度从类型自动推导，省去 <256> 与 .view()
     const auto and_result = bitcal::bit_and(lhs, rhs);
     const auto andnot_result = bitcal::bit_andnot(lhs, rhs);
 
@@ -58,11 +58,9 @@ int main() {
 }
 ```
 
-> **调用形态**：返回型算法（`bit_and` / `bit_or` / `bit_xor` / `bit_andnot` / `shift_left` / `shift_right`）有两套重载：
-> - 静态宽度形态：`bit_and(lhs_words, rhs_words)` -- 接 `std::span<const uint64_t, N>` / `std::array` / C 数组，宽度从 extent 推导，宽度错配是编译错误
-> - 拥有型形态：`bit_and(lhs, rhs)` -- 接 `bit_block<Bits>`，Bits 由函数模板实参推导
+> **调用形态**：返回型算法（`bit_and` / `bit_or` / `bit_xor` / `bit_andnot` / `shift_left` / `shift_right`）接受任意静态宽度 word 存储——`bit_block` / `std::array` / C 数组 / 静态 `std::span` 统一走同一条协议，宽度从存储类型推导，可自由混用（如 `bit_and(block, words)`），宽度错配是编译错误。
 >
-> 原地算法（`*_into`）与查询算法（`equals` / `is_zero` / `popcount`）只接视图，`bit_view` 隐式转 `const_bit_view`，无需重载。
+> 原地算法（`*_into`）与查询算法（`equals` / `is_zero` / `popcount`）只接视图，`bit_view` 隐式转 `const_bit_view`。
 
 ## 集成
 
@@ -93,6 +91,7 @@ BitCal 是 header-only；不使用 CMake 时，也可以直接把 `include/` 加
 | `bit_block<Bits>::from_words(words)` | 从静态宽度 word 数组 / span 复制构造 |
 | `block.view()` | 获取可变或只读视图 |
 | `block.words()` | 获取静态 extent 的 word span |
+| `block.data()` | 访问底层字指针（满足 `std::data` 协议，静态宽度算法由此统一处理拥有型与数组 / span） |
 | `block.word(i)` / `view.word(i)` | 读取第 `i` 个 64 位字 |
 | `block.copy_words_to(out)` | 复制到静态宽度 word 输出 |
 | `view.data()` / `view.word_count()` | 访问底层字指针与运行时字数 |
