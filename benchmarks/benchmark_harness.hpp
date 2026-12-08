@@ -64,10 +64,6 @@ inline void do_not_optimize(const T& value) {
     asm volatile("" : : "r,m"(value) : "memory");
 }
 
-inline const char* active_backend_name() noexcept {
-    return bitcal::active_backend_name;
-}
-
 inline std::string detect_cpu_model() {
 #if defined(__linux__)
     std::ifstream cpuinfo("/proc/cpuinfo");

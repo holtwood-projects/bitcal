@@ -45,11 +45,6 @@ word_array<Bits> make_random_words(std::mt19937_64& rng) {
 }
 
 template <std::size_t Bits>
-bitcal::bit_block<Bits> to_block(const word_array<Bits>& words) {
-    return bitcal::bit_block<Bits>::from_words(words);
-}
-
-template <std::size_t Bits>
 std::bitset<Bits> to_bitset(const word_array<Bits>& words) {
     std::bitset<Bits> out;
 
@@ -71,8 +66,8 @@ void append_retained_cases(bitcal::bench::benchmark_report& report) {
     const auto lhs_words = make_random_words<Bits>(rng);
     const auto rhs_words = make_random_words<Bits>(rng);
 
-    const auto lhs_block = to_block<Bits>(lhs_words);
-    const auto rhs_block = to_block<Bits>(rhs_words);
+    const auto lhs_block = bitcal::bit_block<Bits>::from_words(lhs_words);
+    const auto rhs_block = bitcal::bit_block<Bits>::from_words(rhs_words);
     const auto lhs_bitset = to_bitset<Bits>(lhs_words);
     const auto rhs_bitset = to_bitset<Bits>(rhs_words);
 
@@ -87,12 +82,12 @@ void append_retained_cases(bitcal::bench::benchmark_report& report) {
     auto last_diff_words = lhs_words;
     last_diff_words[Bits / 64 - 1] ^= 1ULL;
 
-    const auto zero_block = to_block<Bits>(zero_words);
-    const auto first_block = to_block<Bits>(first_words);
-    const auto last_block = to_block<Bits>(last_words);
-    const auto equal_block = to_block<Bits>(lhs_words);
-    const auto first_diff_block = to_block<Bits>(first_diff_words);
-    const auto last_diff_block = to_block<Bits>(last_diff_words);
+    const auto zero_block = bitcal::bit_block<Bits>::from_words(zero_words);
+    const auto first_block = bitcal::bit_block<Bits>::from_words(first_words);
+    const auto last_block = bitcal::bit_block<Bits>::from_words(last_words);
+    const auto equal_block = bitcal::bit_block<Bits>::from_words(lhs_words);
+    const auto first_diff_block = bitcal::bit_block<Bits>::from_words(first_diff_words);
+    const auto last_diff_block = bitcal::bit_block<Bits>::from_words(last_diff_words);
 
     const auto zero_bitset = to_bitset<Bits>(zero_words);
     const auto first_bitset = to_bitset<Bits>(first_words);
@@ -339,11 +334,11 @@ int main(int argc, char** argv) {
     }
 
     bitcal::bench::benchmark_report report{};
-    report.metadata.profile = std::string("retained-") + bitcal::bench::active_backend_name();
+    report.metadata.profile = std::string("retained-") + bitcal::active_backend_name;
     report.metadata.warmup_iterations = bitcal::bench::default_warmup_iterations;
     report.metadata.samples = bitcal::bench::default_samples;
     report.metadata.iterations_per_sample = bitcal::bench::default_iterations_per_sample;
-    report.environment.backend = bitcal::bench::active_backend_name();
+    report.environment.backend = bitcal::active_backend_name;
     report.environment.cpu = bitcal::bench::detect_cpu_model();
 
     append_retained_cases<128>(report);

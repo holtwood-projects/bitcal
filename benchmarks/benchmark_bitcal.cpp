@@ -53,7 +53,7 @@ void run_all_benchmarks() {
     run_bit_and_benchmark<128>("bit_and<128>", rng);
     run_bit_and_benchmark<256>("bit_and<256>", rng);
     run_bit_and_benchmark<512>("bit_and<512>", rng);
-    std::cout << "default backend: " << bitcal::bench::active_backend_name() << std::endl;
+    std::cout << "default backend: " << bitcal::active_backend_name << std::endl;
 }
 
 }  // namespace
