@@ -40,6 +40,11 @@ public:
     [[nodiscard]] constexpr std::span<std::uint64_t, word_count> words() noexcept { return words_; }
     [[nodiscard]] constexpr std::span<const std::uint64_t, word_count> words() const noexcept { return words_; }
 
+    // data() 使 bit_block 满足 std::data 协议：静态宽度算法（bit_and 等）
+    // 与数组 / span 走同一条泛型路径，不需要为拥有型单写转发重载。
+    [[nodiscard]] constexpr std::uint64_t* data() noexcept { return words_.data(); }
+    [[nodiscard]] constexpr const std::uint64_t* data() const noexcept { return words_.data(); }
+
     [[nodiscard]] constexpr std::uint64_t word(const std::size_t index) const noexcept {
         assert(index < word_count);
         return words_[index];

@@ -896,6 +896,7 @@ BITCAL_TEST_CASE(test_public_contract_all_retained_algorithms_are_accessible) {
 
 // 编译期 API 契约：返回类型与文档一致（span 形态宽度从 extent 推导，无需显式模板参数）
 static_assert(bitcal::detail::static_word_range<std::array<std::uint64_t, 4>>);
+static_assert(bitcal::detail::static_word_range<bitcal::bit_block<256>>);
 static_assert(bitcal::detail::static_word_range<std::uint64_t[4]>);
 static_assert(bitcal::detail::static_word_range<std::span<std::uint64_t, 4>>);
 static_assert(bitcal::detail::static_word_range<std::span<const std::uint64_t, 4>>);
@@ -923,7 +924,7 @@ static_assert(std::is_same_v<decltype(bitcal::equals(std::declval<bitcal::const_
                                                      std::declval<bitcal::const_bit_view>())),
                              bool>);
 
-// bit_block 重载：Bits 从函数模板实参推导
+// bit_block 经同一静态宽度协议参与：Bits 从函数模板实参推导
 static_assert(std::is_same_v<decltype(bitcal::bit_and(std::declval<bitcal::bit_block<256>>(),
                                                       std::declval<bitcal::bit_block<256>>())),
                              bitcal::bit_block<256>>);
@@ -957,9 +958,9 @@ BITCAL_TEST_CASE(test_static_word_range_accepts_c_arrays_and_spans) {
     return true;
 }
 
-// bit_block 重载与 span 形态值等价（运行时：bit_* 非 constexpr）。
-// span 形态直接传 std::array，同时覆盖隐式 array -> span 转换。
-BITCAL_TEST_CASE(test_block_overload_matches_span_form) {
+// bit_block 与 array 形态值等价（运行时：bit_* 非 constexpr）：两者经同一
+// 静态宽度协议求值，array 直接传入同时覆盖隐式 array -> span 转换。
+BITCAL_TEST_CASE(test_block_matches_array_form) {
     const std::array<std::uint64_t, 4> a_words{0xF0F0F0F0F0F0F0F0ULL, 0x0F0F0F0F0F0F0F0FULL, 0, 0};
     const std::array<std::uint64_t, 4> b_words{0xFFFFFFFFFFFFFFFFULL, 0xAAAAAAAAAAAAAAAAULL, 0, 0};
 
@@ -980,15 +981,19 @@ BITCAL_TEST_CASE(test_block_overload_matches_span_form) {
     const auto via_span_shr = bitcal::shift_right(a_words, 65);
     const auto via_block_shr = bitcal::shift_right(a, 65);
 
+    // 混合形态：同一协议下拥有型与数组可直接混用，无需转换。
+    const auto mixed_and = bitcal::bit_and(a, b_words);
+
     return bitcal::equals(via_span_and.view(), via_block_and.view()) &&
            bitcal::equals(via_span_or.view(), via_block_or.view()) &&
            bitcal::equals(via_span_xor.view(), via_block_xor.view()) &&
            bitcal::equals(via_span_andnot.view(), via_block_andnot.view()) &&
            bitcal::equals(via_span_shl.view(), via_block_shl.view()) &&
-           bitcal::equals(via_span_shr.view(), via_block_shr.view());
+           bitcal::equals(via_span_shr.view(), via_block_shr.view()) &&
+           bitcal::equals(mixed_and.view(), via_span_and.view());
 }
 
-BITCAL_TEST_CASE(test_bit_block_overload_runtime) {
+BITCAL_TEST_CASE(test_bit_block_form_runtime) {
     std::array<std::uint64_t, 4> a_words{0xDEADBEEFCAFEBABEULL, 0x0123456789ABCDEFULL, 0, 0};
     std::array<std::uint64_t, 4> b_words{0xFFFFFFFFFFFFFFFFULL, 0x0000000000000000ULL, 0, 0};
 
