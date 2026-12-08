@@ -33,20 +33,13 @@ target_compile_features(bitcal INTERFACE cxx_std_20)
 
 # Backend choice lives in the headers: x86-64 uses AVX2 when __AVX2__ is set,
 # AArch64 uses NEON when __ARM_NEON is available. No runtime dispatch.
-# SIMD flags helper: applied to tests/examples so they can exercise SIMD paths.
-# The INTERFACE library itself does NOT carry these flags - users pick their own.
-set(BITCAL_SIMD_FLAGS "")
-if(BITCAL_NATIVE_ARCH)
-  set(BITCAL_SIMD_FLAGS -march=native)
-endif()
-
-# Helper function for dev targets (tests, examples, benchmarks).
-# Applies consistent C++20 requirement, bitcal linking, and optional SIMD flags.
+# The INTERFACE library itself does NOT carry SIMD flags - users pick their own;
+# dev targets opt into -march=native via BITCAL_NATIVE_ARCH to exercise SIMD paths.
 function(bitcal_setup_dev_target target_name)
   target_link_libraries(${target_name} PRIVATE bitcal)
   target_compile_features(${target_name} PRIVATE cxx_std_20)
-  if(BITCAL_NATIVE_ARCH AND BITCAL_SIMD_FLAGS)
-    target_compile_options(${target_name} PRIVATE ${BITCAL_SIMD_FLAGS})
+  if(BITCAL_NATIVE_ARCH)
+    target_compile_options(${target_name} PRIVATE -march=native)
   endif()
 endfunction()
 
