@@ -7,7 +7,12 @@
 
 ---
 
-## [未发布]
+## [4.3.0] - 2026-12-08
+
+### 💥 破坏性变更
+
+- 对齐规则精确化：AVX2 构建下 `bit_block<Bits>` 仅当 `Bits >= 256` 且 `Bits % 256 == 0` 时启用 32 字节对齐，`sizeof` 始终等于 `word_count * 8`；320/384/448 等宽度改回自然对齐（例如 320 位由 64 字节降至 40 字节），不再为未使用的对齐填充付出代价
+- `bit_view::data()` 收敛为浅 const 单一重载：与指针 / `std::span` 一致，`const bit_view` 不冻结被引用字存储；只读语义继续由 `const_bit_view` 表达，删除深 const 重载造成的第三套 const 规则
 
 ### ✨ 新增
 
@@ -22,8 +27,6 @@
 - `algorithms.hpp` 删除引用 AVX2 intrinsics 的 generic lambda 与 `std::forward` 转发，改为 `and_op` / `or_op` / `xor_op` / `andnot_op` 四个小结构体；`word_ops.hpp` 只保留一个 `binary_words<Op>` 分派
 - include 依赖修正：`bit_view.hpp` 移除未使用的 `config.hpp`，`bit_block.hpp` 直接包含 `config.hpp`，`algorithms.hpp` 直接包含 `<array>` / `<iterator>`，`detail/word_ops.hpp` 直接包含所需标准头
 - 非 GCC / Clang 编译器下 `BITCAL_FORCEINLINE` 由静默降级为普通 `inline` 改为 `#error`：平台承诺仅为 GCC / Clang，不再保留未经验证的降级分支
-- 对齐规则精确化：AVX2 构建下 `bit_block<Bits>` 仅当 `Bits >= 256` 且 `Bits % 256 == 0` 时启用 32 字节对齐，`sizeof` 始终等于 `word_count * 8`；320/384/448 等宽度改回自然对齐（例如 320 位由 64 字节降至 40 字节），不再为未使用的对齐填充付出代价
-- `bit_view::data()` 收敛为浅 const 单一重载：与指针 / `std::span` 一致，`const bit_view` 不冻结被引用字存储；只读语义继续由 `const_bit_view` 表达，删除深 const 重载造成的第三套 const 规则
 - benchmark 与测试 support 头文件补齐 `<cstddef>`，消除对标准库传递包含的依赖，保持 `std::size_t` 使用自包含
 
 ### 🔧 错误修复
@@ -63,6 +66,7 @@
 - README 后端小节补编译选项一致性警示：同一程序所有翻译单元必须以一致的架构与 SIMD 编译选项构建，混用会因 inline 内核定义不一致构成 ODR 违规，链接器任意保留一版造成无声性能劣化
 - 对齐与 API 口径修正：README / NOTES 明确 `sizeof` 始终等于 payload，AVX2 仅在 `Bits >= 256` 且为 256 位倍数时启用 32 字节对齐；`BITCAL_NATIVE_ARCH=OFF` 不保证关闭 AVX2；“CTAD 推导”改为“函数模板实参推导”；README 算法表补 `constexpr` 标注
 - README 补 CMake 源码集成方式、核心类型常用成员表、`bit_view` 浅 const 语义、`active_backend_name` 契约、`std/BitCal` 基准比值含义与 `--json-out` 用法；NOTES 同步浅 const 设计依据、交替测量的边界与亚纳秒测量限制
+- README 状态段从「不保证 API 跨大版本稳定」修正为「不保证 API 跨版本稳定」：4.1.0 / 4.2.0 已在 minor 版本内携带破坏性变更，原表述与实际版本实践不符
 
 ## [4.2.0] - 2026-08-20
 
