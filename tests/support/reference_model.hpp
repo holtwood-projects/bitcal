@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 #include <array>
@@ -59,7 +60,7 @@ std::uint64_t reference_popcount(const std::array<std::uint64_t, WordCount>& wor
     std::uint64_t total = 0;
 
     for (const auto word : words) {
-        total += std::popcount(word);
+        total += static_cast<std::uint64_t>(std::popcount(word));
     }
 
     return total;
