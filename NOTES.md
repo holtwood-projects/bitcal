@@ -10,6 +10,8 @@
 
 `bit_view` / `const_bit_view` 仅存 `(ptr, word_count)`，运行时宽度，服务 `*_into` 原地算法与查询算法——它们需要宽度无关的灵活性（`equals` 容忍宽度错配；外部存储的查询天然是运行时宽度）。
 
+`bit_view` 采用与指针 / `std::span` 一致的浅 const：`const bit_view` 不冻结被引用的字存储，只读语义由 `const_bit_view` 表达。这样不会发明第三套 const 规则；`const bit_block` 仍只产生 `const_bit_view`，所有权边界的 const 语义不被绕过。
+
 返回型算法（`bit_*` / `shift_*`）取静态宽度 word range（`std::span<const uint64_t, N>` / `std::array` / C 数组，`static_word_range` concept 约束）：宽度从 extent 推导，无需手写模板参数，宽度错配是编译错误。4.1.0 及更早的视图形态（手写 `<Bits>`、Release 下宽度错配 UB）已移除。
 
 不模板化视图本身的原因不变：会使 `*_into` 失去“不关心宽度”的简洁性。静态宽度形态在不触动视图的前提下拿回编译期宽度安全，两类 API 各司其职。
@@ -56,9 +58,9 @@ AArch64 默认具备 NEON（编译器定义 `__ARM_NEON`），因此 ARM64 的 `
 
 ### 亚纳秒基准在高负载机器上不可信
 
-`benchmark_compare` 用“每样本多次迭代，报告 min（同时保留 median）”，且每对场景先测 BitCal 后测 `std::bitset`。在负载波动的共享机器上，亚纳秒级操作（如 `popcount<128>`）的比值会系统性失真：负载尖峰优先击中先测一方，中位数无法剔除持续数百毫秒的尖峰。实证：`is_zero<512>` 代码未变，相邻两轮比值在 0.50x 与 1.16x 之间摆动。
+`benchmark_compare` 用“每样本多次迭代，报告 min（同时保留 median）”，并在同一轮样本内交替 BitCal 与 `std::bitset` 的测量先后，避免长时间顺序测量把负载漂移系统性归因给其中一方。交替只能降低顺序偏差，不能消除测量噪声：在负载波动的共享机器上，亚纳秒级操作（如 `popcount<128>`）的比值仍可能失真，中位数也无法剔除持续数百毫秒的尖峰。实证：`is_zero<512>` 代码未变，相邻两轮比值曾在 0.50x 与 1.16x 之间摆动。
 
-解读/复测亚纳秒行时：绑定 CPU（`taskset -c`）并用 min-of-N（而非 median-of-samples）；或只关注 ≥10ns 量级的行。本轮 popcount LUT 证伪结论不受影响（差距为 2~3 倍且机制上 LUT 指令数更多，不依赖亚纳秒精度）。
+解读/复测亚纳秒行时：绑定 CPU（`taskset -c`）并看 min-of-N（而非 median-of-samples）；或只关注 ≥10ns 量级的行。本轮 popcount LUT 证伪结论不受影响（差距为 2~3 倍且机制上 LUT 指令数更多，不依赖亚纳秒精度）。
 
 ## 已知限制（不修）
 

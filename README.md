@@ -64,6 +64,17 @@ int main() {
 >
 > 原地算法（`*_into`）与查询算法（`equals` / `is_zero` / `popcount`）只接视图，`bit_view` 隐式转 `const_bit_view`，无需重载。
 
+## 集成
+
+CMake 源码集成（作为子项目引入时，测试与示例默认关闭）：
+
+```cmake
+add_subdirectory(path/to/bitcal bitcal-build)
+target_link_libraries(your_target PRIVATE bitcal)
+```
+
+BitCal 是 header-only；不使用 CMake 时，也可以直接把 `include/` 加入头文件搜索路径，并自行确保 C++20 与 SIMD 编译选项。x86-64 要启用 AVX2 路径，消费目标自身需带 `-mavx2` 或 `-march=native`；同一程序所有翻译单元的 SIMD 编译选项必须一致。
+
 ## API 参考
 
 ### 核心类型
@@ -74,6 +85,20 @@ int main() {
 | `bit_view` | 非拥有可变视图 |
 | `const_bit_view` | 非拥有只读视图 |
 
+常用成员：
+
+| 成员 | 说明 |
+|------|------|
+| `bit_block<Bits>::bits` / `word_count` / `storage_alignment` | 编译期宽度、字数与存储对齐 |
+| `bit_block<Bits>::from_words(words)` | 从静态宽度 word 数组 / span 复制构造 |
+| `block.view()` | 获取可变或只读视图 |
+| `block.words()` | 获取静态 extent 的 word span |
+| `block.word(i)` / `view.word(i)` | 读取第 `i` 个 64 位字 |
+| `block.copy_words_to(out)` | 复制到静态宽度 word 输出 |
+| `view.data()` / `view.word_count()` | 访问底层字指针与运行时字数 |
+
+> **视图 const 语义**：`bit_view` 与指针 / `std::span` 一样是浅 const，`const bit_view` 仍可写被引用的字存储；只读语义由 `const_bit_view` 表达。`const bit_block` 产生的仍是 `const_bit_view`，所有权边界的 const 语义不会被绕过。
+>
 > **宽度约束说明**：`Bits % 64 == 0` 是硬约束，刻意只服务 64 倍数宽度场景（SHA 指纹、AES 块、SIMD 字块等）。不覆盖任意位宽需求（如 Curve25519 的 255 位、Bloom filter 的 `k*m` 变宽、位图索引的尾字非对齐）。原因：64 位字粒度是 SIMD 字打包与零跨字位偏移分支的前提，破坏它会动摇当前性能模型。
 
 ### 算法
@@ -103,6 +128,8 @@ AArch64：`scalar` / `neon`（编译期由 `BITCAL_HAS_NEON` 固定，无运行�
 - NEON 内核使用 unaligned `vld1q` / `vst1q`，不要求 16 字节对齐；`bit_block` 保持 `uint64_t` 自然对齐，`sizeof` 同样等于 `word_count * 8`。
 - 查询算法（`equals` / `is_zero` / `popcount`）在两种架构上都走 scalar 循环；`NOTES.md` 记录了不做 SIMD 查询的取舍。
 
+`bitcal::active_backend_name` 暴露当前编译期后端名（`"scalar"` / `"avx2"` / `"neon"`），可用于日志或基准指纹；它不是运行时切换开关。
+
 > **编译选项一致性**：后端在编译期固定且库为 header-only，同一程序的所有翻译单元必须以一致的架构与 SIMD 编译选项构建。混用（如部分 TU 带 `-mavx2`、部分不带）会使 inline 内核在不同 TU 中定义不一致，构成 ODR 违规——链接器可能任意保留其中一版内核，导致无声的性能劣化。
 
 ## 构建
@@ -128,6 +155,8 @@ ctest --test-dir build-scalar --output-on-failure
 
 - `bitcal_benchmark`：BitCal `bit_and` 多宽度基线计时。
 - `benchmark_compare`：BitCal 与 `std::bitset` 对比计时。
+
+`benchmark_compare` 的 `std/BitCal` 列是 `std::bitset min / BitCal min`：`> 1` 表示 BitCal 更快。成对测量会在同一轮样本内交替两侧先后，降低机器负载漂移造成的顺序偏差；亚纳秒行仍需结合 `NOTES.md` 的测量限制解读。追加 `--json-out result.json` 可输出含编译器、后端、CPU 指纹与各场景统计的机器可读结果。
 
 结果在本地生成，不入库；计时 harness 自研 `std::chrono`，无 google-benchmark 依赖。ARM64 上会记录 `/proc/cpuinfo` 的 `Hardware` 或 `CPU part` 作为 CPU 指纹。
 
