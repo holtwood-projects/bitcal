@@ -27,8 +27,8 @@ int main() {
     std::cout << "and[0]      = 0x" << and_result.word(0) << "\n";
     std::cout << "or[0]       = 0x" << or_result.word(0) << "\n";
     std::cout << "andnot[0]   = 0x" << andnot_result.word(0) << "\n";
-    std::cout << "popcount(lhs) = " << std::dec << bitcal::popcount(lhs.view()) << "\n";
-    std::cout << "is_zero(andnot)? " << (bitcal::is_zero(andnot_result.view()) ? "yes" : "no") << "\n";
+    std::cout << "popcount(lhs) = " << std::dec << bitcal::popcount(lhs) << "\n";
+    std::cout << "is_zero(andnot)? " << (bitcal::is_zero(andnot_result) ? "yes" : "no") << "\n";
 
     // 将 lhs 左移 65 位（跨 64 位字边界）。
     const auto shifted = bitcal::shift_left(lhs, 65);

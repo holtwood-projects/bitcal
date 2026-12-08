@@ -172,7 +172,7 @@ void append_retained_cases(bitcal::bench::benchmark_report& report) {
         "popcount",
         [&] {
             bitcal::bench::do_not_optimize(lhs_block);
-            const auto out = bitcal::popcount(lhs_block.view());
+            const auto out = bitcal::popcount(lhs_block);
             bitcal::bench::do_not_optimize(out);
         },
         [&] {
@@ -186,7 +186,7 @@ void append_retained_cases(bitcal::bench::benchmark_report& report) {
         [&] {
             bitcal::bench::do_not_optimize(lhs_block);
             bitcal::bench::do_not_optimize(equal_block);
-            const auto out = bitcal::equals(lhs_block.view(), equal_block.view());
+            const auto out = bitcal::equals(lhs_block, equal_block);
             bitcal::bench::do_not_optimize(out);
         },
         [&] {
@@ -201,7 +201,7 @@ void append_retained_cases(bitcal::bench::benchmark_report& report) {
         [&] {
             bitcal::bench::do_not_optimize(lhs_block);
             bitcal::bench::do_not_optimize(first_diff_block);
-            const auto out = bitcal::equals(lhs_block.view(), first_diff_block.view());
+            const auto out = bitcal::equals(lhs_block, first_diff_block);
             bitcal::bench::do_not_optimize(out);
         },
         [&] {
@@ -216,7 +216,7 @@ void append_retained_cases(bitcal::bench::benchmark_report& report) {
         [&] {
             bitcal::bench::do_not_optimize(lhs_block);
             bitcal::bench::do_not_optimize(last_diff_block);
-            const auto out = bitcal::equals(lhs_block.view(), last_diff_block.view());
+            const auto out = bitcal::equals(lhs_block, last_diff_block);
             bitcal::bench::do_not_optimize(out);
         },
         [&] {
@@ -230,7 +230,7 @@ void append_retained_cases(bitcal::bench::benchmark_report& report) {
         "is_zero(all-zero)",
         [&] {
             bitcal::bench::do_not_optimize(zero_block);
-            const auto out = bitcal::is_zero(zero_block.view());
+            const auto out = bitcal::is_zero(zero_block);
             bitcal::bench::do_not_optimize(out);
         },
         [&] {
@@ -243,7 +243,7 @@ void append_retained_cases(bitcal::bench::benchmark_report& report) {
         "is_zero(first-set)",
         [&] {
             bitcal::bench::do_not_optimize(first_block);
-            const auto out = bitcal::is_zero(first_block.view());
+            const auto out = bitcal::is_zero(first_block);
             bitcal::bench::do_not_optimize(out);
         },
         [&] {
@@ -256,7 +256,7 @@ void append_retained_cases(bitcal::bench::benchmark_report& report) {
         "is_zero(last-set)",
         [&] {
             bitcal::bench::do_not_optimize(last_block);
-            const auto out = bitcal::is_zero(last_block.view());
+            const auto out = bitcal::is_zero(last_block);
             bitcal::bench::do_not_optimize(out);
         },
         [&] {

@@ -4,6 +4,7 @@
 #include "detail/word_ops.hpp"
 
 #include <array>
+#include <bit>
 #include <iterator>
 #include <span>
 #include <type_traits>
@@ -12,7 +13,7 @@ namespace bitcal {
 
 namespace detail {
 
-// 静态宽度 word range 的 extent：std::array / C 数组 / 静态 std::span / bit_block。
+// 静态宽度 word 存储的 extent：std::array / C 数组 / 静态 std::span / bit_block。
 // 主模板无 value 成员，未覆盖的类型经 static_word_range concept 被 SFINAE 排除。
 template <typename T>
 struct static_word_extent {};
@@ -30,76 +31,125 @@ template <std::size_t Bits>
 struct static_word_extent<bit_block<Bits>> : std::integral_constant<std::size_t, Bits / 64> {};
 
 template <typename T>
-concept static_word_range = requires { static_word_extent<std::remove_cvref_t<T>>::value; };
-
-template <typename T>
 constexpr std::size_t static_word_extent_v = static_word_extent<std::remove_cvref_t<T>>::value;
 
-// 宽度从两侧 extent 推导，不一致是编译错误。std::data 统一覆盖数组 / span /
-// bit_block（bit_block 经 data() 成员参与同一协议），结果写入新建块。
-template <typename Op, typename Lhs, typename Rhs>
+}  // namespace detail
+
+// 全库统一的存储协议：任何静态宽度 word 存储（bit_block / std::array / C 数组 /
+// 静态 std::span）可直接喂给所有算法，宽度从类型推导，宽度错配是编译错误。
+// 视图层即 std::span 本身，库不发明自定义视图类型。
+template <typename T>
+concept static_word_range = requires { detail::static_word_extent<std::remove_cvref_t<T>>::value; };
+
+// 可写形态：约束 *_into 的输出侧。span<const uint64_t> 等只读存储被排除。
+template <typename T>
+concept mutable_static_word_range = static_word_range<T> && requires(T& value) {
+    { std::data(value) } -> std::convertible_to<std::uint64_t*>;
+};
+
+namespace detail {
+
+// 原地二元运算的共享骨架：宽度一致性在编译期检查，然后进 SIMD/scalar 统一分派。
+template <typename Op, static_word_range Lhs, static_word_range Rhs, mutable_static_word_range Out>
+inline void binary_into(const Lhs& lhs, const Rhs& rhs, Out& out) noexcept {
+    constexpr std::size_t words = static_word_extent_v<Lhs>;
+    static_assert(words == static_word_extent_v<Rhs>, "bitcal: word counts must match");
+    static_assert(words == static_word_extent_v<Out>, "bitcal: word counts must match");
+    binary_words<Op, words>(std::data(lhs), std::data(rhs), std::data(out));
+}
+
+// 返回型共享骨架：宽度从两侧 extent 推导，结果写入新建块。
+template <typename Op, static_word_range Lhs, static_word_range Rhs>
 [[nodiscard]] inline auto compose_binary(const Lhs& lhs, const Rhs& rhs) noexcept {
-    constexpr std::size_t lhs_words = static_word_extent_v<Lhs>;
-    constexpr std::size_t rhs_words = static_word_extent_v<Rhs>;
-    static_assert(lhs_words == rhs_words, "bitcal: word counts must match");
-    bit_block<lhs_words * 64> out;
-    binary_words<Op>(const_bit_view(std::data(lhs), lhs_words), const_bit_view(std::data(rhs), rhs_words), out.view());
+    constexpr std::size_t words = static_word_extent_v<Lhs>;
+    static_assert(words == static_word_extent_v<Rhs>, "bitcal: word counts must match");
+    bit_block<words * 64> out;
+    binary_words<Op, words>(std::data(lhs), std::data(rhs), out.data());
     return out;
 }
 
 }  // namespace detail
 
-inline void and_into(const const_bit_view lhs, const const_bit_view rhs, bit_view out) noexcept {
-    detail::binary_words<detail::and_op>(lhs, rhs, out);
+template <static_word_range Lhs, static_word_range Rhs, mutable_static_word_range Out>
+inline void and_into(const Lhs& lhs, const Rhs& rhs, Out& out) noexcept {
+    detail::binary_into<detail::and_op>(lhs, rhs, out);
 }
 
-inline void or_into(const const_bit_view lhs, const const_bit_view rhs, bit_view out) noexcept {
-    detail::binary_words<detail::or_op>(lhs, rhs, out);
+template <static_word_range Lhs, static_word_range Rhs, mutable_static_word_range Out>
+inline void or_into(const Lhs& lhs, const Rhs& rhs, Out& out) noexcept {
+    detail::binary_into<detail::or_op>(lhs, rhs, out);
 }
 
-inline void xor_into(const const_bit_view lhs, const const_bit_view rhs, bit_view out) noexcept {
-    detail::binary_words<detail::xor_op>(lhs, rhs, out);
+template <static_word_range Lhs, static_word_range Rhs, mutable_static_word_range Out>
+inline void xor_into(const Lhs& lhs, const Rhs& rhs, Out& out) noexcept {
+    detail::binary_into<detail::xor_op>(lhs, rhs, out);
 }
 
-inline void andnot_into(const const_bit_view lhs, const const_bit_view rhs, bit_view out) noexcept {
-    detail::binary_words<detail::andnot_op>(lhs, rhs, out);
+template <static_word_range Lhs, static_word_range Rhs, mutable_static_word_range Out>
+inline void andnot_into(const Lhs& lhs, const Rhs& rhs, Out& out) noexcept {
+    detail::binary_into<detail::andnot_op>(lhs, rhs, out);
 }
 
-template <detail::static_word_range Lhs, detail::static_word_range Rhs>
+template <static_word_range Lhs, static_word_range Rhs>
 [[nodiscard]] inline auto bit_and(const Lhs& lhs, const Rhs& rhs) noexcept {
     return detail::compose_binary<detail::and_op>(lhs, rhs);
 }
 
-template <detail::static_word_range Lhs, detail::static_word_range Rhs>
+template <static_word_range Lhs, static_word_range Rhs>
 [[nodiscard]] inline auto bit_or(const Lhs& lhs, const Rhs& rhs) noexcept {
     return detail::compose_binary<detail::or_op>(lhs, rhs);
 }
 
-template <detail::static_word_range Lhs, detail::static_word_range Rhs>
+template <static_word_range Lhs, static_word_range Rhs>
 [[nodiscard]] inline auto bit_xor(const Lhs& lhs, const Rhs& rhs) noexcept {
     return detail::compose_binary<detail::xor_op>(lhs, rhs);
 }
 
-template <detail::static_word_range Lhs, detail::static_word_range Rhs>
+template <static_word_range Lhs, static_word_range Rhs>
 [[nodiscard]] inline auto bit_andnot(const Lhs& lhs, const Rhs& rhs) noexcept {
     return detail::compose_binary<detail::andnot_op>(lhs, rhs);
 }
 
-[[nodiscard]] constexpr bool equals(const const_bit_view lhs, const const_bit_view rhs) noexcept {
-    return detail::equals_words(lhs, rhs);
+// 查询保持 scalar 循环：在 <=512 位块上没有稳定 SIMD 收益，普通循环同时支持
+// constexpr 与运行时，不需要分叉。宽度错配与全库一致，是编译错误。
+template <static_word_range Lhs, static_word_range Rhs>
+[[nodiscard]] constexpr bool equals(const Lhs& lhs, const Rhs& rhs) noexcept {
+    constexpr std::size_t words = detail::static_word_extent_v<Lhs>;
+    static_assert(words == detail::static_word_extent_v<Rhs>, "bitcal: word counts must match");
+    const auto* lhs_data = std::data(lhs);
+    const auto* rhs_data = std::data(rhs);
+    for (std::size_t i = 0; i < words; ++i) {
+        if (lhs_data[i] != rhs_data[i]) {
+            return false;
+        }
+    }
+    return true;
 }
 
-[[nodiscard]] constexpr bool is_zero(const const_bit_view value) noexcept {
-    return detail::is_zero_words(value);
+template <static_word_range Words>
+[[nodiscard]] constexpr bool is_zero(const Words& value) noexcept {
+    const auto* data = std::data(value);
+    for (std::size_t i = 0; i < detail::static_word_extent_v<Words>; ++i) {
+        if (data[i] != 0) {
+            return false;
+        }
+    }
+    return true;
 }
 
-[[nodiscard]] constexpr std::uint64_t popcount(const const_bit_view value) noexcept {
-    return detail::popcount_words(value);
+template <static_word_range Words>
+[[nodiscard]] constexpr std::uint64_t popcount(const Words& value) noexcept {
+    const auto* data = std::data(value);
+    std::uint64_t total = 0;
+    for (std::size_t i = 0; i < detail::static_word_extent_v<Words>; ++i) {
+        total += static_cast<std::uint64_t>(std::popcount(data[i]));
+    }
+    return total;
 }
 
 // 融合内核对任意 count 天然正确（越界项取 0，含 count >= 宽度），无需特判；
 // 结果写入新建块，in/out 永不重叠，满足内核的不重叠前置条件。
-template <detail::static_word_range Words>
+template <static_word_range Words>
 [[nodiscard]] constexpr auto shift_left(const Words& value, const std::size_t count) noexcept {
     constexpr std::size_t words = detail::static_word_extent_v<Words>;
     bit_block<words * 64> out;
@@ -107,7 +157,7 @@ template <detail::static_word_range Words>
     return out;
 }
 
-template <detail::static_word_range Words>
+template <static_word_range Words>
 [[nodiscard]] constexpr auto shift_right(const Words& value, const std::size_t count) noexcept {
     constexpr std::size_t words = detail::static_word_extent_v<Words>;
     bit_block<words * 64> out;

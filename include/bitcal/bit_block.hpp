@@ -2,8 +2,6 @@
 
 #include "config.hpp"
 
-#include "bit_view.hpp"
-
 #include <cassert>
 
 #include <array>
@@ -31,9 +29,6 @@ public:
         }
         return out;
     }
-
-    [[nodiscard]] constexpr bit_view view() noexcept { return bit_view(words_.data(), word_count); }
-    [[nodiscard]] constexpr const_bit_view view() const noexcept { return const_bit_view(words_.data(), word_count); }
 
     // 静态 extent 的 span 形态与 from_words/copy_words_to 对称，喂给 span 形态
     // 算法（bit_and(words, words) 从中推导宽度）。

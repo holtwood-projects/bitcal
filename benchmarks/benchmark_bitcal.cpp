@@ -13,8 +13,7 @@ namespace {
 
 template <std::size_t Bits>
 void fill_random(bitcal::bit_block<Bits>& block, std::mt19937_64& rng) {
-    auto view = block.view();
-    auto* words = view.data();
+    auto* words = block.data();
 
     for (std::size_t i = 0; i < bitcal::bit_block<Bits>::word_count; ++i) {
         words[i] = rng();

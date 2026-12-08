@@ -1,13 +1,10 @@
 #pragma once
 
-#include "../bit_view.hpp"
 #include "../config.hpp"
 
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
-
-#include <bit>
 
 namespace bitcal::detail {
 
@@ -115,68 +112,29 @@ constexpr void shift_right_fused(std::uint64_t* out, const std::uint64_t* in, co
     }
 }
 
-// 二元位运算的统一分派：AVX2 每次 4 字，NEON 每次 2 字，其余与尾部走 scalar。
-// 架构分支在编译期完成，不引入运行时后端选择。
-template <typename Op>
-BITCAL_FORCEINLINE void binary_words(const const_bit_view lhs, const const_bit_view rhs, bit_view out) noexcept {
-    assert(lhs.word_count() == rhs.word_count());
-    assert(lhs.word_count() == out.word_count());
-
-    const auto* lhs_data = lhs.data();
-    const auto* rhs_data = rhs.data();
-    auto* out_data = out.data();
-    const std::size_t word_count = out.word_count();
-
+// 二元位运算的统一分派：宽度 N 编译期固定，AVX2 每次 4 字，NEON 每次 2 字，
+// 其余与尾部走 scalar。循环上界编译期可知，小宽度直接完全展开；架构分支在
+// 编译期完成，不引入运行时后端选择。out 可与 lhs / rhs 逐字别名。
+template <typename Op, std::size_t N>
+BITCAL_FORCEINLINE void binary_words(const std::uint64_t* lhs, const std::uint64_t* rhs, std::uint64_t* out) noexcept {
     std::size_t i = 0;
 #if BITCAL_HAS_AVX2
-    for (; i + 4 <= word_count; i += 4) {
-        const auto lhs_vec = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(lhs_data + i));
-        const auto rhs_vec = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(rhs_data + i));
-        _mm256_storeu_si256(reinterpret_cast<__m256i*>(out_data + i), Op::vector(lhs_vec, rhs_vec));
+    for (; i + 4 <= N; i += 4) {
+        const auto lhs_vec = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(lhs + i));
+        const auto rhs_vec = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(rhs + i));
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(out + i), Op::vector(lhs_vec, rhs_vec));
     }
 #elif BITCAL_HAS_NEON
-    for (; i + 2 <= word_count; i += 2) {
-        const auto lhs_vec = vld1q_u64(lhs_data + i);
-        const auto rhs_vec = vld1q_u64(rhs_data + i);
-        vst1q_u64(out_data + i, Op::vector(lhs_vec, rhs_vec));
+    for (; i + 2 <= N; i += 2) {
+        const auto lhs_vec = vld1q_u64(lhs + i);
+        const auto rhs_vec = vld1q_u64(rhs + i);
+        vst1q_u64(out + i, Op::vector(lhs_vec, rhs_vec));
     }
 #endif
 
-    for (; i < word_count; ++i) {
-        out_data[i] = Op::word(lhs_data[i], rhs_data[i]);
+    for (; i < N; ++i) {
+        out[i] = Op::word(lhs[i], rhs[i]);
     }
-}
-
-// 查询算法保持 scalar：在 <=512 位块上没有稳定 SIMD 收益，普通循环同时支持
-// constexpr 与运行时，不需要 `if consteval` 分叉。
-[[nodiscard]] constexpr bool is_zero_words(const const_bit_view value) noexcept {
-    for (std::size_t i = 0; i < value.word_count(); ++i) {
-        if (value.word(i) != 0) {
-            return false;
-        }
-    }
-    return true;
-}
-
-[[nodiscard]] constexpr std::uint64_t popcount_words(const const_bit_view value) noexcept {
-    std::uint64_t total = 0;
-    for (std::size_t i = 0; i < value.word_count(); ++i) {
-        total += static_cast<std::uint64_t>(std::popcount(value.word(i)));
-    }
-    return total;
-}
-
-[[nodiscard]] constexpr bool equals_words(const const_bit_view lhs, const const_bit_view rhs) noexcept {
-    if (lhs.word_count() != rhs.word_count()) {
-        return false;
-    }
-
-    for (std::size_t i = 0; i < lhs.word_count(); ++i) {
-        if (lhs.word(i) != rhs.word(i)) {
-            return false;
-        }
-    }
-    return true;
 }
 
 }  // namespace bitcal::detail
