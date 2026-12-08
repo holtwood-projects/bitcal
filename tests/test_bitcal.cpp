@@ -27,6 +27,7 @@ static_assert(sizeof(bitcal::bit_block<1024>) == 128);
 // 公开契约验证：核心类型经 umbrella 头文件可访问
 static_assert(std::is_same_v<decltype(std::declval<bitcal::bit_block<256>>().view()), bitcal::bit_view>);
 static_assert(std::is_same_v<decltype(std::declval<const bitcal::bit_block<256>>().view()), bitcal::const_bit_view>);
+static_assert(std::is_same_v<decltype(std::declval<const bitcal::bit_view>().data()), std::uint64_t*>);
 
 // 公开契约验证：版本宏已定义
 static_assert(BITCAL_VERSION_MAJOR == 4);
@@ -106,6 +107,16 @@ BITCAL_TEST_CASE(test_block_view_smoke) {
     bitcal::const_bit_view cview = cblock.view();
     BITCAL_ASSERT_EQ(cview.word_count(), std::size_t{4});
     BITCAL_ASSERT_TRUE(cview.data() != nullptr);
+    return true;
+}
+
+BITCAL_TEST_CASE(test_bit_view_constness_is_shallow) {
+    bitcal::bit_block<256> block;
+    const bitcal::bit_view view = block.view();
+
+    view.data()[1] = 0xABCDULL;
+
+    BITCAL_ASSERT_EQ(block.word(1), std::uint64_t{0xABCDULL});
     return true;
 }
 

@@ -36,8 +36,9 @@ public:
 
     constexpr bit_view(std::uint64_t* data, std::size_t words) noexcept : data_(data), word_count_(words) {}
 
-    [[nodiscard]] constexpr std::uint64_t* data() noexcept { return data_; }
-    [[nodiscard]] constexpr const std::uint64_t* data() const noexcept { return data_; }
+    // 与指针 / std::span 一样是浅 const：const bit_view 只禁止重新绑定视图本身，
+    // 不冻结被引用的字存储；只读语义由 const_bit_view 表达。
+    [[nodiscard]] constexpr std::uint64_t* data() const noexcept { return data_; }
     [[nodiscard]] constexpr std::size_t word_count() const noexcept { return word_count_; }
 
     [[nodiscard]] constexpr std::uint64_t word(const std::size_t index) const noexcept {
