@@ -6,23 +6,19 @@
 
 ## 设计取舍
 
-### 视图携带运行时宽度；返回型算法取静态宽度 range
+### 全库宽度安全编译期化；视图层即 std::span，不发明自定义视图类型
 
-`bit_view` / `const_bit_view` 仅存 `(ptr, word_count)`，运行时宽度，服务 `*_into` 原地算法与查询算法——它们需要宽度无关的灵活性（`equals` 容忍宽度错配；外部存储的查询天然是运行时宽度）。
+BitCal 只服务固定宽度场景（SHA 指纹、AES 块、SIMD 字块），而固定宽度意味着宽度在编译期已知。因此全库统一为静态宽度协议：`bit_block` / `std::array` / C 数组 / 静态 `std::span` 经 `static_word_range` concept 喂给所有算法（含 `*_into` 与查询），宽度错配一律是编译错误；`*_into` 输出侧由 `mutable_static_word_range` 排除只读存储。
 
-`bit_view` 采用与指针 / `std::span` 一致的浅 const：`const bit_view` 不冻结被引用的字存储，只读语义由 `const_bit_view` 表达。这样不会发明第三套 const 规则；`const bit_block` 仍只产生 `const_bit_view`，所有权边界的 const 语义不被绕过。
+`bit_view` / `const_bit_view` 自定义视图层（4.3.0 及更早）已删除。它们存 `(ptr, word_count)` 运行时宽度，服务“运行时宽度灵活性”——但审计发现该灵活性没有真实消费者：所有实际用法都源自固定宽度块，运行时宽度与库“只服务 64 倍数宽度”的定位自相矛盾；对外部存储，`std::span<uint64_t, N>(ptr, N)` 以运行时地址 + 编译期宽度构造即可覆盖。且视图的浅 const 语义最终被对齐到 `std::span` 后，两个类就是 span 的 reinvent——库不再有自定义视图类型，语义问题（深浅 const、隐式转换）随类型一起消失。
 
-返回型算法（`bit_*` / `shift_*`）取静态宽度 word range：`bit_block` / `std::array` / C 数组 / 静态 `std::span` 经 `static_word_range` concept 统一约束，宽度从 extent 推导，可自由混用，宽度错配是编译错误。4.1.0 及更早的视图形态（手写 `<Bits>`、Release 下宽度错配 UB）已移除。
-
-统一协议替代重载转发：`bit_block` 借 `data()` 成员满足 `std::data` 协议，与数组 / span 走同一条泛型路径。此前每个返回型算法要为拥有型单写一条转发重载（6 条纯转发样板），协议化后新增算法零额外样板；`shift` 顺带删除 `count >= 宽度` 短路特判——融合内核对任意 count 由公式天然正确，特判只优化退化输入，与内核“无需特判”的设计矛盾。
-
-不模板化视图本身的原因不变：会使 `*_into` 失去“不关心宽度”的简洁性。静态宽度形态在不触动视图的前提下拿回编译期宽度安全，两类 API 各司其职。
+协议化的连带收益：`binary_words` 内核循环上界编译期固定，小宽度（如 256 位 = 单条 AVX2 向量）完全展开；`*_into` 三方宽度一致性与 `equals` 两侧宽度从“Debug assert / Release UB / 运行时 false”全部升级为编译错误；返回型算法的拥有型转发重载（6 条纯样板）也不需要存在——`bit_block` 借 `data()` 成员满足 `std::data` 协议，与数组 / span 走同一条泛型路径。`shift` 无 `count >= 宽度` 特判——融合内核对任意 count 由公式天然正确。
 
 ### AVX2 构建下，32 字节对齐只在不会引入填充时启用
 
 `bit_block<Bits>` 的 `sizeof` 始终等于 `word_count * 8`。AVX2 构建下仅当 `Bits >= 256` 且 `Bits % 256 == 0` 时 `alignas(32)`；此时 size 本身就是 32 的倍数，对齐不增加填充。320/384/448 等非 4 字倍数宽度使用自然对齐，分别消除 24/16/8 字节尾部填充。
 
-AVX2 内核仍用 `_mm256_loadu_si256` / `_mm256_storeu_si256`：对齐是存储优化，不是正确性前提，算法必须对任意对齐的 `bit_view` 工作。AArch64 的 NEON 内核使用 `vld1q_u64` / `vst1q_u64`，同样不要求 16 字节对齐，因此 NEON 与 scalar 构建保持 `uint64_t` 自然对齐，不引入新的存储布局。
+AVX2 内核仍用 `_mm256_loadu_si256` / `_mm256_storeu_si256`：对齐是存储优化，不是正确性前提，算法必须对任意对齐的 word 存储工作。AArch64 的 NEON 内核使用 `vld1q_u64` / `vst1q_u64`，同样不要求 16 字节对齐，因此 NEON 与 scalar 构建保持 `uint64_t` 自然对齐，不引入新的存储布局。
 
 ### AArch64 NEON 只覆盖二元位运算
 

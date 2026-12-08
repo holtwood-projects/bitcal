@@ -9,8 +9,17 @@
 
 ## [未发布]
 
+### 💥 破坏性变更
+
+- 删除 `bit_view` / `const_bit_view` 视图层与 `bit_block::view()`：视图层即 `std::span` 本身，库不再有自定义视图类型。`*_into` 原地算法与查询算法（`equals` / `is_zero` / `popcount`）从视图形参改为与返回型算法相同的静态宽度协议——`bit_block` / `std::array` / C 数组 / 静态 `std::span` 可直接传入（如 `and_into(a, b, out)`、`popcount(block)`）
+- 宽度错配全部升级为编译错误：`*_into` 三方宽度（原 Debug assert / Release UB）、`equals` 两侧宽度（原运行时返回 `false`）改由 `static_assert` 在编译期拒绝；`mutable_static_word_range` concept 排除 `std::span<const uint64_t>` 等只读存储作为 `*_into` 输出
+- `equals()` 宽度不一致时返回 `false` 的运行时行为移除（编译错误取代）；外部存储以 `std::span<std::uint64_t, N>(ptr, N)`（运行时地址 + 编译期宽度）构造后参与算法
+
 ### ♻️ 重构
 
+- `static_word_range` concept 从 detail 提升为公开协议，并新增 `mutable_static_word_range`：它们是库的架构本体，不再是实现细节
+- `binary_words` 内核循环上界编译期固定（`template <typename Op, std::size_t N>`，原始指针形参）：小宽度（如 256 位 = 单条 AVX2 向量）完全展开，内核不再接触视图类型，宽度一致性 assert 随运行时宽度层一起删除
+- 查询算法（`equals` / `is_zero` / `popcount`）实现并入公开函数本体，删除 detail 层 `*_words` 包装：静态宽度下的实现只有循环本体，包装层零收益
 - 返回型算法统一为单一静态宽度协议：`bit_block` 经新增 `data()` 成员满足 `std::data` 协议，与 `std::array` / C 数组 / 静态 `std::span` 走同一条泛型路径，删除 6 条拥有型转发重载与 `as_word_span` / `compose_binary_block` / `compose_shifted_block` 三层间接、`ShiftOp` lambda 路由；混合形态（如 `bit_and(block, words)`）自然可用，新增算法不再需要转发样板。未文档化的显式模板实参形态 `bit_and<256>(block, block)` 随重载删除不再可用
 - `shift_left` / `shift_right` 删除 `count >= 宽度` 短路特判：融合内核对任意 count 由公式天然正确（越界项取 0），特判只优化退化输入，与内核“无需特判”的设计矛盾
 - benchmark harness 删除 `bench::active_backend_name()` 纯包装（与库变量同名的零收益间接层），两处调用改用 `bitcal::active_backend_name`；`benchmark_compare` 删除 `to_block` 纯转发，直接调用 `bit_block::from_words`
@@ -18,11 +27,13 @@
 
 ### 🧪 测试
 
+- 测试迁移到无视图协议：算法实参不再经 `.view()` 转换，可变写入直接走 `bit_block::data()`；`test_equals_returns_false_for_mismatched_view_lengths` 删除（行为已成为编译错误），`test_bit_view_constness_is_shallow` 删除（类型不存在）；补 `mutable_static_word_range` 正反向编译期契约断言
 - 静态宽度协议契约断言补 `bit_block` 正向参与；`test_block_overload_matches_span_form` / `test_bit_block_overload_runtime` 更名去“重载”表述，并补拥有型与数组混合形态的值等价覆盖
 
 ### 📚 文档
 
-- README 调用形态从“两套重载”改写为统一静态宽度协议（任意静态宽度 word 存储可自由混用），成员表补 `block.data()`；NOTES 记录统一协议替代重载转发与 shift 特判删除的设计依据
+- README 公开模型重写为「一个拥有类型 + 一个存储协议 concept + 自由算法」三层，删除 `bit_view` / `const_bit_view` 全部说明与视图 const 语义段；契约说明改为全算法宽度错配一律编译错误；NOTES 设计取舍重写为「全库宽度安全编译期化」，记录视图层删除的审计依据
+- README 调用形态从“两套重载”改写为统一静态宽度协议（任意静态宽度 word 存储可自由混用），成员表补 `block.data()`
 
 ## [4.3.0] - 2026-12-08
 

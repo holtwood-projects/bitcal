@@ -17,11 +17,11 @@
 
 **BitCal** 是一个个人业余练习库，探索 SIMD 位运算在定宽字块上的最小实现。设计优先级：**小巧、可读、可快速迭代**，不追通用性。
 
-公开模型三层：
+公开模型：
 
-- `bit_block<Bits>`：拥有固定宽度位存储
-- `bit_view` / `const_bit_view`：非拥有视图
-- `bit_and()` / `and_into()` 这类自由算法
+- `bit_block<Bits>`：唯一拥有类型，固定宽度位存储
+- `static_word_range` concept：全库统一的存储协议，`bit_block` / `std::array` / C 数组 / 静态 `std::span` 都可直接喂给所有算法
+- `bit_and()` / `and_into()` 这类自由算法：宽度从存储类型推导，宽度错配是编译错误
 
 `<bitcal/bitcal.hpp>` 是唯一稳定公开入口。
 
@@ -49,18 +49,16 @@ int main() {
     const auto lhs = bitcal::bit_block<256>::from_words(lhs_words);
     const auto rhs = bitcal::bit_block<256>::from_words(rhs_words);
 
-    // 宽度从类型自动推导，省去 <256> 与 .view()
+    // 宽度从类型自动推导，无需 <256> 模板实参与视图转换
     const auto and_result = bitcal::bit_and(lhs, rhs);
     const auto andnot_result = bitcal::bit_andnot(lhs, rhs);
 
-    std::cout << "popcount(lhs) = " << bitcal::popcount(lhs.view()) << '\n';
-    std::cout << "is_zero(andnot)? " << (bitcal::is_zero(andnot_result.view()) ? "yes" : "no") << '\n';
+    std::cout << "popcount(lhs) = " << bitcal::popcount(lhs) << '\n';
+    std::cout << "is_zero(andnot)? " << (bitcal::is_zero(andnot_result) ? "yes" : "no") << '\n';
 }
 ```
 
-> **调用形态**：返回型算法（`bit_and` / `bit_or` / `bit_xor` / `bit_andnot` / `shift_left` / `shift_right`）接受任意静态宽度 word 存储——`bit_block` / `std::array` / C 数组 / 静态 `std::span` 统一走同一条协议，宽度从存储类型推导，可自由混用（如 `bit_and(block, words)`），宽度错配是编译错误。
->
-> 原地算法（`*_into`）与查询算法（`equals` / `is_zero` / `popcount`）只接视图，`bit_view` 隐式转 `const_bit_view`。
+> **统一协议**：所有算法（含原地 `*_into` 与查询 `equals` / `is_zero` / `popcount`）接受任意静态宽度 word 存储——`bit_block` / `std::array` / C 数组 / 静态 `std::span` 走同一条 `static_word_range` 协议，宽度从存储类型推导，可自由混用（如 `bit_and(block, words)`），宽度错配一律是编译错误。视图层即 `std::span` 本身，库不发明自定义视图类型。
 
 ## 集成
 
@@ -77,11 +75,11 @@ BitCal 是 header-only；不使用 CMake 时，也可以直接把 `include/` 加
 
 ### 核心类型
 
-| 类型 | 说明 |
+| 类型 / 概念 | 说明 |
 |------|------|
 | `bit_block<Bits>` | 拥有固定宽度位存储。`Bits >= 64` 且为 64 的倍数（如 64、128、192、256、320、384、512） |
-| `bit_view` | 非拥有可变视图 |
-| `const_bit_view` | 非拥有只读视图 |
+| `static_word_range` | 静态宽度存储协议 concept：所有算法的输入约束，`bit_block` / `std::array` / C 数组 / 静态 `std::span` 均满足 |
+| `mutable_static_word_range` | 可写形态 concept：`*_into` 输出侧约束，排除 `std::span<const uint64_t>` 等只读存储 |
 
 常用成员：
 
@@ -89,15 +87,11 @@ BitCal 是 header-only；不使用 CMake 时，也可以直接把 `include/` 加
 |------|------|
 | `bit_block<Bits>::bits` / `word_count` / `storage_alignment` | 编译期宽度、字数与存储对齐 |
 | `bit_block<Bits>::from_words(words)` | 从静态宽度 word 数组 / span 复制构造 |
-| `block.view()` | 获取可变或只读视图 |
 | `block.words()` | 获取静态 extent 的 word span |
-| `block.data()` | 访问底层字指针（满足 `std::data` 协议，静态宽度算法由此统一处理拥有型与数组 / span） |
-| `block.word(i)` / `view.word(i)` | 读取第 `i` 个 64 位字 |
+| `block.data()` | 访问底层字指针（满足 `std::data` 协议，`bit_block` 由此参与静态宽度算法） |
+| `block.word(i)` | 读取第 `i` 个 64 位字 |
 | `block.copy_words_to(out)` | 复制到静态宽度 word 输出 |
-| `view.data()` / `view.word_count()` | 访问底层字指针与运行时字数 |
 
-> **视图 const 语义**：`bit_view` 与指针 / `std::span` 一样是浅 const，`const bit_view` 仍可写被引用的字存储；只读语义由 `const_bit_view` 表达。`const bit_block` 产生的仍是 `const_bit_view`，所有权边界的 const 语义不会被绕过。
->
 > **宽度约束说明**：`Bits % 64 == 0` 是硬约束，刻意只服务 64 倍数宽度场景（SHA 指纹、AES 块、SIMD 字块等）。不覆盖任意位宽需求（如 Curve25519 的 255 位、Bloom filter 的 `k*m` 变宽、位图索引的尾字非对齐）。原因：64 位字粒度是 SIMD 字打包与零跨字位偏移分支的前提，破坏它会动摇当前性能模型。
 
 ### 算法
@@ -109,9 +103,9 @@ BitCal 是 header-only；不使用 CMake 时，也可以直接把 `include/` 加
 | 查询（constexpr） | `equals()`, `is_zero()`, `popcount()` |
 | 移位（constexpr） | `shift_left()`, `shift_right()` |
 
-> **契约说明**：返回型算法取静态宽度 word range，宽度错配是编译错误；`*_into()` 要求视图宽度匹配，宽度不一致在 Release 下为未定义行为（Debug 下 `assert` 触发）；`equals()` 在宽度不一致时返回 `false`。
+> **契约说明**：所有算法的宽度在编译期从存储类型推导，宽度错配一律是编译错误——包括 `*_into()` 的三方宽度与 `equals()` 的两侧宽度，不存在运行时才暴露的宽度错误。
 >
-> **别名契约**：`*_into()` 内核逐字独立（`out[i]` 只依赖 `lhs[i]` / `rhs[i]`），`out` 可与 `lhs` 或 `rhs` 别名（含传入同一视图）；`copy_words_to()` 支持自拷贝。
+> **别名契约**：`*_into()` 内核逐字独立（`out[i]` 只依赖 `lhs[i]` / `rhs[i]`），`out` 可与 `lhs` 或 `rhs` 别名（含传入同一存储）；`copy_words_to()` 支持自拷贝。
 
 ### 后端
 
