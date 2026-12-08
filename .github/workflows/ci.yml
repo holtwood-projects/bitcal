@@ -44,11 +44,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install clang-format
-        run: sudo apt-get update && sudo apt-get install -y clang-format
+        run: sudo apt-get update && sudo apt-get install -y clang-format-18
       - name: Check formatting
         run: |
           find include tests examples benchmarks \( -name '*.hpp' -o -name '*.cpp' \) \
-            | xargs clang-format --dry-run --Werror
+            | xargs clang-format-18 --dry-run --Werror
 
   build-and-test:
     name: Linux x64 GCC
@@ -132,7 +132,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install clang-tidy
-        run: sudo apt-get update && sudo apt-get install -y clang-tidy clang-tools
+        run: sudo apt-get update && sudo apt-get install -y clang-tidy-18
 
       # Only configure is needed: CMAKE_EXPORT_COMPILE_COMMANDS emits the
       # compilation database the tidy run consumes. No cmake --build here.
@@ -153,7 +153,7 @@ jobs:
       # so no CLI flag is needed here — and run-clang-tidy rejects the
       # --warnings-as-errors='*' form, which made the first run fail.
       - name: Run clang-tidy
-        run: run-clang-tidy -p build-tidy -quiet
+        run: run-clang-tidy-18 -p build-tidy -quiet
 
   build-and-test-scalar:
     name: Linux x64 GCC (scalar)
