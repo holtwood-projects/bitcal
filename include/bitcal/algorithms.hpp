@@ -3,8 +3,11 @@
 #include "bit_block.hpp"
 #include "detail/word_ops.hpp"
 
+#include <cstdint>
+
 #include <array>
 #include <bit>
+#include <concepts>
 #include <iterator>
 #include <span>
 #include <type_traits>
