@@ -30,10 +30,15 @@ public:
         return out;
     }
 
-    // 静态 extent 的 span 形态与 from_words/copy_words_to 对称，喂给 span 形态
-    // 算法（bit_and(words, words) 从中推导宽度）。
+    // 静态 extent 的 span 形态与 from_words/copy_words_to 对称，用于把块交给
+    // 只认 std::span 的外部 API；喂 bitcal 算法不需要它，bit_block 自身即协议类型。
     [[nodiscard]] constexpr std::span<std::uint64_t, word_count> words() noexcept { return words_; }
     [[nodiscard]] constexpr std::span<const std::uint64_t, word_count> words() const noexcept { return words_; }
+
+    // size() 以字为单位，使 bit_block 满足 std::size 协议：std::data / std::size
+    // 是连续存储访问的孪生对，数组 / C 数组 / 静态 span 都满足 std::size，
+    // bit_block 缺它则消费方写泛型代码时无法统一推导宽度——协议只完成一半。
+    [[nodiscard]] constexpr std::size_t size() const noexcept { return word_count; }
 
     // data() 使 bit_block 满足 std::data 协议：静态宽度算法（bit_and 等）
     // 与数组 / span 走同一条泛型路径，不需要为拥有型单写转发重载。

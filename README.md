@@ -89,6 +89,7 @@ BitCal 是 header-only；不使用 CMake 时，也可以直接把 `include/` 加
 | `bit_block<Bits>::from_words(words)` | 从静态宽度 word 数组 / span 复制构造 |
 | `block.words()` | 获取静态 extent 的 word span |
 | `block.data()` | 访问底层字指针（满足 `std::data` 协议，`bit_block` 由此参与静态宽度算法） |
+| `block.size()` | 字数（满足 `std::size` 协议；与数组 / C 数组 / 静态 span 统一以字为单位，泛型代码可统一推导宽度） |
 | `block.word(i)` | 读取第 `i` 个 64 位字 |
 | `block.copy_words_to(out)` | 复制到静态宽度 word 输出 |
 

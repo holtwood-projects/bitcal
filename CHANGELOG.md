@@ -15,6 +15,14 @@
 - 宽度错配全部升级为编译错误：`*_into` 三方宽度（原 Debug assert / Release UB）、`equals` 两侧宽度（原运行时返回 `false`）改由 `static_assert` 在编译期拒绝；`mutable_static_word_range` concept 排除 `std::span<const uint64_t>` 等只读存储作为 `*_into` 输出
 - `equals()` 宽度不一致时返回 `false` 的运行时行为移除（编译错误取代）；外部存储以 `std::span<std::uint64_t, N>(ptr, N)`（运行时地址 + 编译期宽度）构造后参与算法
 
+### ✨ 新增
+
+- `bit_block::size()`：以字为单位返回字数，使 `bit_block` 满足 `std::size` 协议——`std::data` / `std::size` 是连续存储访问的孪生对，数组 / C 数组 / 静态 span 均满足 `std::size`，缺它的 `bit_block` 让消费方泛型代码无法统一推导宽度，协议只完成一半
+
+### 🐛 修复
+
+- `algorithms.hpp` 补齐 `<concepts>` / `<cstdint>` 直接包含：`std::convertible_to` 与 `std::uint64_t` 此前靠传递包含碰巧编译（与 4.3.0 修过的测试 support cstddef 同类）
+
 ### ♻️ 重构
 
 - `static_word_range` concept 从 detail 提升为公开协议，并新增 `mutable_static_word_range`：它们是库的架构本体，不再是实现细节
@@ -27,7 +35,7 @@
 
 ### 🧪 测试
 
-- 测试迁移到无视图协议：算法实参不再经 `.view()` 转换，可变写入直接走 `bit_block::data()`；`test_equals_returns_false_for_mismatched_view_lengths` 删除（行为已成为编译错误），`test_bit_view_constness_is_shallow` 删除（类型不存在）；补 `mutable_static_word_range` 正反向编译期契约断言
+- 测试迁移到无视图协议：算法实参不再经 `.view()` 转换，可变写入直接走 `bit_block::data()`；`test_equals_returns_false_for_mismatched_view_lengths` 删除（行为已成为编译错误），`test_bit_view_constness_is_shallow` 删除（类型不存在）；补 `mutable_static_word_range` 正反向、const 限定类型正反向与 `std::size` 协议一致性的编译期契约断言
 - 静态宽度协议契约断言补 `bit_block` 正向参与；`test_block_overload_matches_span_form` / `test_bit_block_overload_runtime` 更名去“重载”表述，并补拥有型与数组混合形态的值等价覆盖
 
 ### 📚 文档

@@ -8,6 +8,7 @@
 
 #include <array>
 #include <iostream>
+#include <iterator>
 #include <span>
 #include <string_view>
 #include <type_traits>
@@ -847,6 +848,14 @@ static_assert(bitcal::mutable_static_word_range<std::array<std::uint64_t, 4>>);
 static_assert(bitcal::mutable_static_word_range<bitcal::bit_block<256>>);
 static_assert(bitcal::mutable_static_word_range<std::span<std::uint64_t, 4>>);
 static_assert(!bitcal::mutable_static_word_range<std::span<const std::uint64_t, 4>>);
+// const 限定保持浅语义：const 对象仍满足只读协议，但不满足可写协议。
+static_assert(bitcal::static_word_range<const bitcal::bit_block<256>>);
+static_assert(bitcal::static_word_range<const std::array<std::uint64_t, 4>>);
+static_assert(!bitcal::mutable_static_word_range<const bitcal::bit_block<256>>);
+static_assert(!bitcal::mutable_static_word_range<const std::array<std::uint64_t, 4>>);
+// bit_block 满足 std::size 协议（字为单位），与数组 / C 数组 / 静态 span 统一。
+static_assert(std::size(bitcal::bit_block<256>{}) == 4);
+static_assert(std::size(std::array<std::uint64_t, 4>{}) == std::size(bitcal::bit_block<256>{}));
 static_assert(std::is_same_v<decltype(bitcal::bit_and(std::declval<std::span<const std::uint64_t, 4>>(),
                                                       std::declval<std::span<const std::uint64_t, 4>>())),
                              bitcal::bit_block<256>>);
