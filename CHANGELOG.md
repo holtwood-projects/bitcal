@@ -9,6 +9,8 @@
 
 ## [未发布]
 
+## [4.4.0] - 2026-12-09
+
 ### 💥 破坏性变更
 
 - 删除 `bit_view` / `const_bit_view` 视图层与 `bit_block::view()`：视图层即 `std::span` 本身，库不再有自定义视图类型。`*_into` 原地算法与查询算法（`equals` / `is_zero` / `popcount`）从视图形参改为与返回型算法相同的静态宽度协议——`bit_block` / `std::array` / C 数组 / 静态 `std::span` 可直接传入（如 `and_into(a, b, out)`、`popcount(block)`）
