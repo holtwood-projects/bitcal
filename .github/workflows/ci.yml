@@ -68,7 +68,7 @@ jobs:
             -DBITCAL_BUILD_EXAMPLES=ON \
             -DBITCAL_BUILD_BENCHMARKS=ON \
             -DBITCAL_NATIVE_ARCH=OFF \
-            -DCMAKE_CXX_FLAGS="-mavx2 -mno-avx512f"
+            -DCMAKE_CXX_FLAGS="-mavx2"
 
       - name: Build
         run: cmake --build build --config Release -j"$(nproc)"
@@ -92,7 +92,7 @@ jobs:
             -DBITCAL_BUILD_TESTS=ON \
             -DBITCAL_BUILD_EXAMPLES=ON \
             -DBITCAL_NATIVE_ARCH=OFF \
-            -DCMAKE_CXX_FLAGS="-mavx2 -mno-avx512f"
+            -DCMAKE_CXX_FLAGS="-mavx2"
 
       - name: Build
         run: cmake --build build --config Release -j"$(nproc)"
@@ -106,7 +106,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # 同时编译 benchmark，验证 ARM64 下的 CPU 指纹与计时 harness 可构建。
+      # 同时编译 benchmark，验证计时 harness 在 ARM64 下可构建。
       - name: Configure
         env:
           CC: gcc
@@ -147,7 +147,7 @@ jobs:
             -DBITCAL_BUILD_EXAMPLES=ON \
             -DBITCAL_BUILD_BENCHMARKS=ON \
             -DBITCAL_NATIVE_ARCH=OFF \
-            -DCMAKE_CXX_FLAGS="-mavx2 -mno-avx512f"
+            -DCMAKE_CXX_FLAGS="-mavx2"
 
       # WarningsAsErrors comes from .clang-tidy (clang-tidy reads it directly),
       # so no CLI flag is needed here — and run-clang-tidy rejects the

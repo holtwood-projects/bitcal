@@ -1,9 +1,8 @@
 cmake_minimum_required(VERSION 3.16)
 
-# Practice-scale header-only library: no install/export, no LTO, no hardening,
-# no version regex. Version lives in include/bitcal/config.hpp for the code
-# and is hardcoded here for CMake's project() metadata only.
-project(bitcal VERSION 4.4.0 LANGUAGES CXX)
+# Practice-scale header-only library: no install/export, no LTO, no hardening.
+# Version lives only in include/bitcal/config.hpp; CMake does not duplicate it.
+project(bitcal LANGUAGES CXX)
 
 # Export compile_commands.json by default so clangd's `CompilationDatabase: build`
 # works out of the box (harmless for an INTERFACE-only library).
@@ -37,7 +36,6 @@ target_compile_features(bitcal INTERFACE cxx_std_20)
 # dev targets opt into -march=native via BITCAL_NATIVE_ARCH to exercise SIMD paths.
 function(bitcal_setup_dev_target target_name)
   target_link_libraries(${target_name} PRIVATE bitcal)
-  target_compile_features(${target_name} PRIVATE cxx_std_20)
   if(BITCAL_NATIVE_ARCH)
     target_compile_options(${target_name} PRIVATE -march=native)
   endif()

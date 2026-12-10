@@ -25,7 +25,6 @@ CMakeFiles/
 cmake_install.cmake
 Makefile
 *.cmake
-!CMakeLists.txt
 
 # Generated files
 *.log
