@@ -2,12 +2,61 @@
 
 本项目所有重要变更都将记录在此文件中。
 
-格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，
-本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
+格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)。
+版本号使用 `major.minor.patch` 形态，但实验阶段不把版本号当作兼容性承诺；
+破坏性变更以对应版本小节中的显式记录为准。
 
 ---
 
 ## [未发布]
+
+### 💥 破坏性变更
+
+- 删除 `bit_block<Bits>::bits` 与 `bit_block<Bits>::storage_alignment` 两个无仓库内消费者的公开常量：位数可由 `word_count * 64` 推导，对齐可直接使用标准 `alignof(bit_block<Bits>)`，不再复制一份容易漂移的类型元数据
+- 零长度 `std::array` / 静态 `std::span` 不再满足 `static_word_range`：库的拥有结果类型 `bit_block<Bits>` 要求 `Bits >= 64`，零宽度此前处于查询可用、返回型算法不可实例化的半支持状态
+- 非 Linux 或不受支持架构现在直接在 `config.hpp` 编译报错；不再静默落到 scalar，让未验证平台看起来受支持
+- `bit_block<Bits>` 的 32 字节对齐规则不再随 AVX2 后端变化：`Bits % 256 == 0` 时在 scalar / NEON / AVX2 构建中都使用 32 字节对齐，统一对象布局；256 位倍数宽度在 scalar / NEON 构建下的 `alignof` 因此由 8 变为 32
+- 删除 `bitcal_benchmark` 可执行文件：它只测 `bit_and` 三个宽度，`benchmark_compare` 的 BitCal 侧已覆盖相同测量，保留两份计时入口只会增加维护面
+- 删除 `benchmark_compare` 的 `--json-out` 机器可读报告：没有任何仓库内或文档化的消费者，为其服务的 report 结构体、JSON 转义与 `/proc/cpuinfo` CPU 指纹解析约占 harness 一半体量
+
+### ✨ 新增
+
+- `static_word_count_v<T>`：静态宽度存储协议的编译期字数入口。此前 `static_word_range` 只约束类型，却没有公开的类型级宽度提取方式，消费方在泛型代码中无法仅按协议推导 `N`；detail trait 仍保持内部实现，不作为扩展点
+
+### 🐛 修复
+
+- `static_word_range` 从“只检查内部 extent trait 存在”补强为同时检查 `std::data` 返回可转换为 `const std::uint64_t*`、`std::size` 返回可转换为 `std::size_t`，concept 不再只约束实现细节而忽略它宣称依赖的访问协议
+
+### ♻️ 重构
+
+- `get_optimal_alignment()` 从 `config.hpp` 公开命名空间删除，对齐规则内聚为 `bit_block` 的私有实现细节；对齐保持“仅不引入填充时启用 32 字节”，但后端条件被移除，消掉一类对象布局随 SIMD 编译选项变化的 ABI/ODR 放大因素
+- `CMakeLists.txt` 删除未被消费的 `project()` 版本号副本（版本号单一事实源仍为 `include/bitcal/config.hpp`）与 dev target 中重复的 `cxx_std_20` 编译特性声明（已由 `bitcal` INTERFACE 传递）
+- benchmark harness 删除未使用的 `<bitcal/bitcal.hpp>` 依赖与已被平台门禁覆盖的 `__linux__` 预处理分支，减少测量基础设施与库头文件的耦合
+- benchmark 统计收敛为唯一样本最小值（min-of-N）：median / mean / stdev / cv / max 只被已删除的 JSON 报告消费；NOTES 记录的判读方法本来就是 min-of-N。控制台表格输出列不变（原本就只展示 min）
+- `benchmark_compare` 不再经 report 结构体累积结果，改为按宽度分区边测边输出；测量场景与交替先后设计不变
+- `benchmark_compare` 场景行去重：13 个计时场景原各写一份“输入 barrier + 求值 + 输出 barrier”闭包（约 10 行 × 13），收敛为 `make_binary_bench` / `make_unary_bench` 两个骨架加按输入复用的行助手，每行场景只写操作本身；测量语义与输出格式不变
+- `test_public_contract_all_retained_algorithms_are_accessible` 收敛为 `test_into_alias_results_match_returning_form`：尾部纯 smoke 调用（`[[maybe_unused]]` 的查询与移位）已由编译期 static_assert 覆盖；别名对照所依赖的返回型结果本就不是 maybe_unused，命名与注释改为如实反映该用例的别名正确性价值
+- `.gitignore` 删除永不匹配的 `!CMakeLists.txt` 例外行（`CMakeLists.txt` 本就不匹配 `*.cmake`）
+- 删除只服务 `binary_words` 一处的 `BITCAL_FORCEINLINE` 宏层：Release 构建未留下未内联的 `binary_words` 符号，本地 AVX2 基线无回归；不再为无收益编译器 attribute 保留公开宏
+
+### 🧪 测试
+
+- 对齐契约测试改为后端无关：256/512/1024 位在所有后端断言 32 字节对齐，320/384/448 位断言自然对齐
+- 编译期协议契约补零长度 `std::array` / 静态 `std::span` 的反向断言，以及 `static_word_count_v` 对全部受支持存储形态与 const 限定类型的字数为 4 断言
+- 删除 14 个被更强覆盖严格包含的冗余用例（53 → 39）：手写单点 `bit_or` / `bit_xor` / `bit_andnot` 用例已由 256 位随机参考模型（每算子 64 例）与 128/512 位确定性矩阵覆盖；四个 `*_into` 手写用例已由别名一致性测试覆盖；`data()` / `word_count` / smoke 调用在所有存活用例中隐含覆盖；运行时栈对象对齐检查由跨宽度 `alignof` 类型级断言严格蕴含
+
+### 📚 文档
+
+- README 补全此前缺失的逻辑位序约定（word/bit 到全局位号的映射、`shift_left` / `shift_right` 方向、与机器字节序无关）、`bit_andnot` 的 `lhs & ~rhs` 参数序、零长度存储排除与协议封闭性说明
+- README / NOTES 的对齐说明改为后端无关；编译选项一致性警示不再把 ODR 混用的后果轻描淡写成性能劣化，明确其本身即 ODR 违规
+- NOTES 记录 `static_word_range` 是有意封闭的受支持类型集合，不做没有真实消费者的开放扩展点
+- CHANGELOG 移除“遵循语义化版本”的空承诺：README 已明确实验阶段不保证 API 跨版本稳定，历史 minor 版本也已有破坏性变更；版本号只保留 `major.minor.patch` 形态，兼容性语义以显式变更记录为准
+- `examples/basic_usage` 补一行数组直接喂给算法的演示：此前示例先把数组拷进 `bit_block` 再计算，与库“统一协议、免拷贝互操作”的核心卖点自相矛盾
+- NOTES 增补 equals 伪差距调查实录：`equals` 行曾在未绑核测量中连续多轮呈现 0.3~0.5x 落后，反汇编对照证明 `bitcal::equals` 与 `std::bitset::operator==` 生成逐字节相同的 scalar 提前退出代码，绑核复测回到 ≈1.0x——“连续稳定复现”在未绑核共享机器上仍不足采信；实现不做改动
+
+### ⚙️ CI 与工具链
+
+- x64 AVX2 相关 job 删除冗余 `-mno-avx512f`：显式 `-mavx2` 本身不会启用 AVX512，该负向标志没有实际约束对象
 
 ## [4.4.0] - 2026-12-09
 

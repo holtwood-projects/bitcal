@@ -20,17 +20,17 @@
 公开模型：
 
 - `bit_block<Bits>`：唯一拥有类型，固定宽度位存储
-- `static_word_range` concept：全库统一的存储协议，`bit_block` / `std::array` / C 数组 / 静态 `std::span` 都可直接喂给所有算法
+- `static_word_range` concept：全库统一的封闭存储协议，`bit_block` / `std::array` / C 数组 / 静态 `std::span` 都可直接喂给所有算法
 - `bit_and()` / `and_into()` 这类自由算法：宽度从存储类型推导，宽度错配是编译错误
 
-`<bitcal/bitcal.hpp>` 是唯一稳定公开入口。
+`<bitcal/bitcal.hpp>` 是唯一公开入口。
 
 ## 状态
 
 实验性。业余练习仓库，不保证 API 跨版本稳定，破坏性变更在 CHANGELOG 显式记录。
 
 - 语言基线：C++20
-- 平台：Linux x86-64 / AArch64（GCC 11+；Clang 18/21 已验证）
+- 平台：Linux x86-64 / AArch64（GCC 11+；Clang 18/21 已验证）；非 Linux 或其他架构在 `config.hpp` 直接编译报错
 - 后端：`scalar` / `avx2` / `neon`，编译期由 `BITCAL_HAS_AVX2` / `BITCAL_HAS_NEON` 固定，无运行时选择
 - 分发模型：源码集成、单一构建目标；不提供预编译二进制
 
@@ -58,7 +58,7 @@ int main() {
 }
 ```
 
-> **统一协议**：所有算法（含原地 `*_into` 与查询 `equals` / `is_zero` / `popcount`）接受任意静态宽度 word 存储——`bit_block` / `std::array` / C 数组 / 静态 `std::span` 走同一条 `static_word_range` 协议，宽度从存储类型推导，可自由混用（如 `bit_and(block, words)`），宽度错配一律是编译错误。视图层即 `std::span` 本身，库不发明自定义视图类型。
+> **统一协议**：所有算法（含原地 `*_into` 与查询 `equals` / `is_zero` / `popcount`）接受四类非零静态宽度 word 存储——`bit_block` / `std::array` / C 数组 / 静态 `std::span` 走同一条 `static_word_range` 协议，宽度从存储类型推导，可自由混用（如 `bit_and(block, words)`），宽度错配一律是编译错误。该协议是有意封闭的受支持类型集合，不是用户类型扩展点。视图层即 `std::span` 本身，库不发明自定义视图类型。
 
 ## 集成
 
@@ -78,14 +78,15 @@ BitCal 是 header-only；不使用 CMake 时，也可以直接把 `include/` 加
 | 类型 / 概念 | 说明 |
 |------|------|
 | `bit_block<Bits>` | 拥有固定宽度位存储。`Bits >= 64` 且为 64 的倍数（如 64、128、192、256、320、384、512） |
-| `static_word_range` | 静态宽度存储协议 concept：所有算法的输入约束，`bit_block` / `std::array` / C 数组 / 静态 `std::span` 均满足 |
+| `static_word_range` | 静态宽度存储协议 concept：所有算法的输入约束，`bit_block` / `std::array<std::uint64_t, N>` / `std::uint64_t[N]` / 静态 `std::span<std::uint64_t, N>` 与 `std::span<const std::uint64_t, N>` 均满足 |
+| `static_word_count_v<T>` | 静态宽度存储协议的编译期字数入口；泛型代码按类型 `T` 推导 `N`，位数为 `N * 64` |
 | `mutable_static_word_range` | 可写形态 concept：`*_into` 输出侧约束，排除 `std::span<const uint64_t>` 等只读存储 |
 
 常用成员：
 
 | 成员 | 说明 |
 |------|------|
-| `bit_block<Bits>::bits` / `word_count` / `storage_alignment` | 编译期宽度、字数与存储对齐 |
+| `bit_block<Bits>::word_count` | 编译期字数（位数为 `word_count * 64`） |
 | `bit_block<Bits>::from_words(words)` | 从静态宽度 word 数组 / span 复制构造 |
 | `block.words()` | 获取静态 extent 的 word span |
 | `block.data()` | 访问底层字指针（满足 `std::data` 协议，`bit_block` 由此参与静态宽度算法） |
@@ -104,27 +105,31 @@ BitCal 是 header-only；不使用 CMake 时，也可以直接把 `include/` 加
 | 查询（constexpr） | `equals()`, `is_zero()`, `popcount()` |
 | 移位（constexpr） | `shift_left()`, `shift_right()` |
 
-> **契约说明**：所有算法的宽度在编译期从存储类型推导，宽度错配一律是编译错误——包括 `*_into()` 的三方宽度与 `equals()` 的两侧宽度，不存在运行时才暴露的宽度错误。
+`bit_andnot()` / `andnot_into()` 的语义固定为 `lhs & ~rhs`。
+
+> **位序约定**：第 `i` 个 `uint64_t` word 的第 `j` 位（`(words[i] >> j) & 1`）即全局位 `i * 64 + j`；word 0 承载最低全局位。`shift_left(value, count)` 把全局位 `k` 移到 `k + count`，`shift_right(value, count)` 把全局位 `k` 移到 `k - count`，移出宽度的位丢弃、空位补零。该约定是逻辑位序，与机器字节序无关。
+>
+> **契约说明**：所有算法的宽度在编译期从存储类型推导，宽度错配一律是编译错误——包括 `*_into()` 的三方宽度与 `equals()` 的两侧宽度，不存在运行时才暴露的宽度错误。零长度数组 / span 不属于该协议。
 >
 > **别名契约**：`*_into()` 内核逐字独立（`out[i]` 只依赖 `lhs[i]` / `rhs[i]`），`out` 可与 `lhs` 或 `rhs` 别名（含传入同一存储）；`copy_words_to()` 支持自拷贝。
 
 ### 后端
 
+`bit_block<Bits>` 的 `sizeof` 始终等于 `word_count * 8`。当 `Bits % 256 == 0` 时，它在所有后端下都保证 32 字节对齐；此时 size 本身是 32 的倍数，对齐不会引入填充，320/384/448 等宽度使用 `uint64_t` 自然对齐。对齐规则不随后端或 SIMD 编译选项变化。AVX2 / NEON 内核都使用 unaligned load/store，对齐是存储优化而非正确性前提。
+
 x86-64：`scalar` / `avx2`（编译期由 `BITCAL_HAS_AVX2` 固定，无运行时选择）
 
 - AVX2 build：`-mavx2`（或 `-march=native`），4 字及以上（`>= 256` 位）的二元位运算走 `__m256i` 路径；`shift` 与查询为 scalar constexpr。
-- `bit_block<Bits>` 的 `sizeof` 始终等于 `word_count * 8`。AVX2 下仅当 `Bits >= 256` 且 `Bits % 256 == 0` 时额外保证 32 字节对齐；此时对齐不会引入填充，320/384/448 等宽度使用自然对齐。
-- Scalar build：显式 `-mno-avx2`，所有宽度走标量循环，自然对齐。`BITCAL_NATIVE_ARCH=OFF` 只表示不追加 `-march=native`，不保证关闭 AVX2。
+- Scalar build：显式 `-mno-avx2`，所有宽度走标量循环。`BITCAL_NATIVE_ARCH=OFF` 只表示不追加 `-march=native`，不保证关闭 AVX2。
 
 AArch64：`scalar` / `neon`（编译期由 `BITCAL_HAS_NEON` 固定，无运行时选择）
 
 - NEON build：AArch64 默认启用（编译器定义 `__ARM_NEON`），2 字及以上（`>= 128` 位）的二元位运算走 `uint64x2_t` 路径，尾部走 scalar。
-- NEON 内核使用 unaligned `vld1q` / `vst1q`，不要求 16 字节对齐；`bit_block` 保持 `uint64_t` 自然对齐，`sizeof` 同样等于 `word_count * 8`。
 - 查询算法（`equals` / `is_zero` / `popcount`）在两种架构上都走 scalar 循环；`NOTES.md` 记录了不做 SIMD 查询的取舍。
 
 `bitcal::active_backend_name` 暴露当前编译期后端名（`"scalar"` / `"avx2"` / `"neon"`），可用于日志或基准指纹；它不是运行时切换开关。
 
-> **编译选项一致性**：后端在编译期固定且库为 header-only，同一程序的所有翻译单元必须以一致的架构与 SIMD 编译选项构建。混用（如部分 TU 带 `-mavx2`、部分不带）会使 inline 内核在不同 TU 中定义不一致，构成 ODR 违规——链接器可能任意保留其中一版内核，导致无声的性能劣化。
+> **编译选项一致性**：后端在编译期固定且库为 header-only，同一程序的所有翻译单元必须以一致的架构与 SIMD 编译选项构建。混用（如部分 TU 带 `-mavx2`、部分不带）会使同一批 inline 内核在不同 TU 中定义不一致，构成 ODR 违规。`bit_block` 的对象布局已不随后端变化，但这不能消除 ODR 违规本身；链接器仍可能任意保留其中一版内核。
 
 ## 构建
 
@@ -145,12 +150,9 @@ ctest --test-dir build-scalar --output-on-failure
 
 ## 基准
 
-`benchmarks/` 含两组可执行文件（需 `BITCAL_BUILD_BENCHMARKS=ON`）：
+`benchmarks/` 含一个可执行文件 `benchmark_compare`（需 `BITCAL_BUILD_BENCHMARKS=ON`）：BitCal 与 `std::bitset` 对比计时。
 
-- `bitcal_benchmark`：BitCal `bit_and` 多宽度基线计时。
-- `benchmark_compare`：BitCal 与 `std::bitset` 对比计时。
+`std/BitCal` 列是 `std::bitset min / BitCal min`：`> 1` 表示 BitCal 更快。成对测量会在同一轮样本内交替两侧先后，降低机器负载漂移造成的顺序偏差；亚纳秒行仍需结合 `NOTES.md` 的测量限制解读。
 
-`benchmark_compare` 的 `std/BitCal` 列是 `std::bitset min / BitCal min`：`> 1` 表示 BitCal 更快。成对测量会在同一轮样本内交替两侧先后，降低机器负载漂移造成的顺序偏差；亚纳秒行仍需结合 `NOTES.md` 的测量限制解读。追加 `--json-out result.json` 可输出含编译器、后端、CPU 指纹与各场景统计的机器可读结果。
-
-结果在本地生成，不入库；计时 harness 自研 `std::chrono`，无 google-benchmark 依赖。ARM64 上会记录 `/proc/cpuinfo` 的 `Hardware` 或 `CPU part` 作为 CPU 指纹。
+结果在本地生成，不入库；计时 harness 自研 `std::chrono`，无 google-benchmark 依赖。
 

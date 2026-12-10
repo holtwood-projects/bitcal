@@ -30,6 +30,9 @@ int main() {
     std::cout << "popcount(lhs) = " << std::dec << bitcal::popcount(lhs) << "\n";
     std::cout << "is_zero(andnot)? " << (bitcal::is_zero(andnot_result) ? "yes" : "no") << "\n";
 
+    // 数组 / C 数组 / 静态 span 与 bit_block 走同一协议，可直接喂给算法，无需先拷贝进块。
+    std::cout << "popcount(lhs_words) = " << bitcal::popcount(lhs_words) << "\n";
+
     // 将 lhs 左移 65 位（跨 64 位字边界）。
     const auto shifted = bitcal::shift_left(lhs, 65);
     std::cout << "shift_left(lhs, 65)[1] = 0x" << std::hex << shifted.word(1) << "\n";
