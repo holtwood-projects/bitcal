@@ -10,6 +10,8 @@
 
 ## [未发布]
 
+## [4.5.0] - 2026-12-10
+
 ### 💥 破坏性变更
 
 - 删除 `bit_block<Bits>::bits` 与 `bit_block<Bits>::storage_alignment` 两个无仓库内消费者的公开常量：位数可由 `word_count * 64` 推导，对齐可直接使用标准 `alignof(bit_block<Bits>)`，不再复制一份容易漂移的类型元数据
