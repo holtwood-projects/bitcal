@@ -14,10 +14,12 @@ class bit_block {
     static_assert(Bits >= 64, "Bits must be at least 64");
     static_assert(Bits % 64 == 0, "Bits must be a multiple of 64");
 
+    // size 本身是 32 的倍数时，32 字节对齐不会引入尾部填充；对齐规则与后端
+    // 解耦，避免同一 bit_block 类型因 SIMD 编译选项不同而具有不同对象布局。
+    static constexpr std::size_t alignment = (Bits % 256 == 0) ? 32 : alignof(std::uint64_t);
+
 public:
-    static constexpr std::size_t bits = Bits;
     static constexpr std::size_t word_count = Bits / 64;
-    static constexpr std::size_t storage_alignment = get_optimal_alignment<Bits>();
 
     constexpr bit_block() noexcept = default;
 
@@ -58,7 +60,7 @@ public:
     }
 
 private:
-    alignas(storage_alignment) std::array<std::uint64_t, word_count> words_{};
+    alignas(alignment) std::array<std::uint64_t, word_count> words_{};
 };
 
 }  // namespace bitcal

@@ -3,6 +3,7 @@
 #include "bit_block.hpp"
 #include "detail/word_ops.hpp"
 
+#include <cstddef>
 #include <cstdint>
 
 #include <array>
@@ -21,14 +22,16 @@ namespace detail {
 template <typename T>
 struct static_word_extent {};
 template <std::size_t N>
+    requires(N != 0)
 struct static_word_extent<std::array<std::uint64_t, N>> : std::integral_constant<std::size_t, N> {};
 template <std::size_t N>
+    requires(N != 0)
 struct static_word_extent<std::uint64_t[N]> : std::integral_constant<std::size_t, N> {};
 template <std::size_t N>
-    requires(N != std::dynamic_extent)
+    requires(N != std::dynamic_extent && N != 0)
 struct static_word_extent<std::span<std::uint64_t, N>> : std::integral_constant<std::size_t, N> {};
 template <std::size_t N>
-    requires(N != std::dynamic_extent)
+    requires(N != std::dynamic_extent && N != 0)
 struct static_word_extent<std::span<const std::uint64_t, N>> : std::integral_constant<std::size_t, N> {};
 template <std::size_t Bits>
 struct static_word_extent<bit_block<Bits>> : std::integral_constant<std::size_t, Bits / 64> {};
@@ -38,11 +41,21 @@ constexpr std::size_t static_word_extent_v = static_word_extent<std::remove_cvre
 
 }  // namespace detail
 
-// 全库统一的存储协议：任何静态宽度 word 存储（bit_block / std::array / C 数组 /
-// 静态 std::span）可直接喂给所有算法，宽度从类型推导，宽度错配是编译错误。
+// 全库统一的封闭存储协议：bit_block / std::array / C 数组 / 静态 std::span
+// 可直接喂给所有算法，宽度从类型推导，宽度错配是编译错误。零长度存储被排除：
+// 拥有结果类型 bit_block 要求至少一个 word，不能形成半支持状态。
 // 视图层即 std::span 本身，库不发明自定义视图类型。
 template <typename T>
-concept static_word_range = requires { detail::static_word_extent<std::remove_cvref_t<T>>::value; };
+concept static_word_range = requires(const T& value) {
+    detail::static_word_extent<std::remove_cvref_t<T>>::value;
+    { std::data(value) } -> std::convertible_to<const std::uint64_t*>;
+    { std::size(value) } -> std::convertible_to<std::size_t>;
+};
+
+// concept 约束的是类型而非某个 constexpr 对象，因此宽度必须有类型级入口；
+// 否则消费方即使受 static_word_range 约束，也无法在泛型代码中推导 N。
+template <static_word_range T>
+inline constexpr std::size_t static_word_count_v = detail::static_word_extent<std::remove_cvref_t<T>>::value;
 
 // 可写形态：约束 *_into 的输出侧。span<const uint64_t> 等只读存储被排除。
 template <typename T>
@@ -117,8 +130,8 @@ template <static_word_range Lhs, static_word_range Rhs>
 // constexpr 与运行时，不需要分叉。宽度错配与全库一致，是编译错误。
 template <static_word_range Lhs, static_word_range Rhs>
 [[nodiscard]] constexpr bool equals(const Lhs& lhs, const Rhs& rhs) noexcept {
-    constexpr std::size_t words = detail::static_word_extent_v<Lhs>;
-    static_assert(words == detail::static_word_extent_v<Rhs>, "bitcal: word counts must match");
+    constexpr std::size_t words = static_word_count_v<Lhs>;
+    static_assert(words == static_word_count_v<Rhs>, "bitcal: word counts must match");
     const auto* lhs_data = std::data(lhs);
     const auto* rhs_data = std::data(rhs);
     for (std::size_t i = 0; i < words; ++i) {
@@ -132,7 +145,7 @@ template <static_word_range Lhs, static_word_range Rhs>
 template <static_word_range Words>
 [[nodiscard]] constexpr bool is_zero(const Words& value) noexcept {
     const auto* data = std::data(value);
-    for (std::size_t i = 0; i < detail::static_word_extent_v<Words>; ++i) {
+    for (std::size_t i = 0; i < static_word_count_v<Words>; ++i) {
         if (data[i] != 0) {
             return false;
         }
@@ -144,7 +157,7 @@ template <static_word_range Words>
 [[nodiscard]] constexpr std::uint64_t popcount(const Words& value) noexcept {
     const auto* data = std::data(value);
     std::uint64_t total = 0;
-    for (std::size_t i = 0; i < detail::static_word_extent_v<Words>; ++i) {
+    for (std::size_t i = 0; i < static_word_count_v<Words>; ++i) {
         total += static_cast<std::uint64_t>(std::popcount(data[i]));
     }
     return total;
@@ -154,7 +167,7 @@ template <static_word_range Words>
 // 结果写入新建块，in/out 永不重叠，满足内核的不重叠前置条件。
 template <static_word_range Words>
 [[nodiscard]] constexpr auto shift_left(const Words& value, const std::size_t count) noexcept {
-    constexpr std::size_t words = detail::static_word_extent_v<Words>;
+    constexpr std::size_t words = static_word_count_v<Words>;
     bit_block<words * 64> out;
     detail::shift_left_fused<words>(out.data(), std::data(value), count);
     return out;
@@ -162,7 +175,7 @@ template <static_word_range Words>
 
 template <static_word_range Words>
 [[nodiscard]] constexpr auto shift_right(const Words& value, const std::size_t count) noexcept {
-    constexpr std::size_t words = detail::static_word_extent_v<Words>;
+    constexpr std::size_t words = static_word_count_v<Words>;
     bit_block<words * 64> out;
     detail::shift_right_fused<words>(out.data(), std::data(value), count);
     return out;

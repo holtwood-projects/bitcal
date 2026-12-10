@@ -116,7 +116,7 @@ constexpr void shift_right_fused(std::uint64_t* out, const std::uint64_t* in, co
 // 其余与尾部走 scalar。循环上界编译期可知，小宽度直接完全展开；架构分支在
 // 编译期完成，不引入运行时后端选择。out 可与 lhs / rhs 逐字别名。
 template <typename Op, std::size_t N>
-BITCAL_FORCEINLINE void binary_words(const std::uint64_t* lhs, const std::uint64_t* rhs, std::uint64_t* out) noexcept {
+inline void binary_words(const std::uint64_t* lhs, const std::uint64_t* rhs, std::uint64_t* out) noexcept {
     std::size_t i = 0;
 #if BITCAL_HAS_AVX2
     for (; i + 4 <= N; i += 4) {
