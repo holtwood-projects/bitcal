@@ -66,8 +66,8 @@ AArch64 默认具备 NEON（编译器定义 `__ARM_NEON`），因此 ARM64 的 `
 
 ## 已知限制（不修）
 
-### Shift 无 SIMD 路径；仅 `bit_*` 非 constexpr
+### Shift 无 SIMD 路径；`bit_*` / `*_into` 非 constexpr
 
-`shift_left` / `shift_right` 为融合单遍 scalar 内核（`detail::shift_left_fused` / `shift_right_fused`，读入写出、单遍完成词移+位移、无 memcpy/memset），纯 scalar 循环天然 constexpr，无运行时分派、无需 `if consteval`。已知限制为：仅 `bit_*` 非 constexpr；其分派路径保留运行时 SIMD，查询类（`popcount` / `is_zero` / `equals`）constexpr 不变。
+`shift_left` / `shift_right` 为融合单遍 scalar 内核（`detail::shift_left_fused` / `shift_right_fused`，读入写出、单遍完成词移+位移、无 memcpy/memset），纯 scalar 循环天然 constexpr，无运行时分派、无需 `if consteval`。已知限制为：`bit_*` 与 `*_into` 非 constexpr——二者共享的 `binary_words` 分派路径含 SIMD intrinsics，只能在运行时求值；查询类（`popcount` / `is_zero` / `equals`）与移位的 constexpr 不变。
 
 不做 AVX2 移位的原因：跨 lane 移位需 `_mm256_permutevar8x32_epi32` + 跨 128-bit lane 进位处理，复杂度高。NEON 跨 lane 移位同样需要额外拼接，且 ≤512 位块 scalar shift 的绝对耗时足够低；`benchmark_compare` 已有计时基线可复评。

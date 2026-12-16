@@ -25,6 +25,12 @@ static_assert(sizeof(bitcal::bit_block<448>) == 56);
 static_assert(sizeof(bitcal::bit_block<512>) == 64);
 static_assert(sizeof(bitcal::bit_block<1024>) == 128);
 
+// 默认构造为全零；平凡可复制且为标准布局，块可直接 memcpy、落盘或放进连续容器。
+static_assert(bitcal::is_zero(bitcal::bit_block<256>{}));
+static_assert(bitcal::popcount(bitcal::bit_block<256>{}) == 0);
+static_assert(std::is_trivially_copyable_v<bitcal::bit_block<256>>);
+static_assert(std::is_standard_layout_v<bitcal::bit_block<256>>);
+
 // 公开契约验证：核心类型经 umbrella 头文件可访问
 static_assert(std::is_same_v<decltype(std::declval<bitcal::bit_block<256>>().data()), std::uint64_t*>);
 static_assert(std::is_same_v<decltype(std::declval<const bitcal::bit_block<256>>().data()), const std::uint64_t*>);
@@ -757,6 +763,34 @@ BITCAL_TEST_CASE(test_block_matches_array_form) {
            bitcal::equals(via_span_xor, via_block_xor) && bitcal::equals(via_span_andnot, via_block_andnot) &&
            bitcal::equals(via_span_shl, via_block_shl) && bitcal::equals(via_span_shr, via_block_shr) &&
            bitcal::equals(mixed_and, via_span_and);
+}
+
+// *_into 与返回型算法走同一条存储协议：同一次调用里四种存储形态可任意混用，
+// out 也可以是裸数组 / span / array 这类不属于 bit_block 的外部存储。
+BITCAL_TEST_CASE(test_into_accepts_mixed_storage_types) {
+    const std::array<std::uint64_t, 4> lhs_words{0xF0F0F0F0F0F0F0F0ULL, 0x0FULL, 0x00FF00FF00FF00FFULL, 1ULL << 63};
+    const std::uint64_t rhs_words[4]{0xFFFFFFFFFFFFFFFFULL, 0x0FULL, 0xFF00FF00FF00FF00ULL, 0x8000000000000001ULL};
+    const auto lhs = bitcal::bit_block<256>::from_words(lhs_words);
+    const auto rhs = bitcal::bit_block<256>::from_words(rhs_words);
+
+    std::uint64_t and_out[4] = {};
+    std::uint64_t or_backing[4] = {};
+    std::span<std::uint64_t, 4> or_out(or_backing);
+    std::array<std::uint64_t, 4> xor_out{};
+    bitcal::bit_block<256> andnot_out{};
+
+    bitcal::and_into(lhs_words, rhs, and_out);
+    bitcal::or_into(lhs, rhs_words, or_out);
+    bitcal::xor_into(lhs_words, rhs_words, xor_out);
+    bitcal::andnot_into(lhs, rhs, andnot_out);
+
+    for (std::size_t i = 0; i < 4; ++i) {
+        BITCAL_ASSERT_EQ(and_out[i], lhs_words[i] & rhs_words[i]);
+        BITCAL_ASSERT_EQ(or_backing[i], lhs_words[i] | rhs_words[i]);
+        BITCAL_ASSERT_EQ(xor_out[i], lhs_words[i] ^ rhs_words[i]);
+        BITCAL_ASSERT_EQ(andnot_out.word(i), lhs_words[i] & ~rhs_words[i]);
+    }
+    return true;
 }
 
 BITCAL_TEST_CASE(test_random_shift_left_matches_reference_model_256) {

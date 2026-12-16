@@ -44,5 +44,9 @@ Thumbs.db
 .devin/
 .claude/settings.local.json
 
+# Local video plugin state
+.v2c/
+.video_agent/
+
 # Benchmark results (regenerated locally, not source of truth)
 benchmarks/results/

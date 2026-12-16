@@ -10,6 +10,28 @@
 
 ## [未发布]
 
+### 📚 文档
+
+- README 新增「存储布局」小节：字序 / 位序 / 移位方向 / 对齐四条约定集中说明，并配 256 位块的 ASCII 布局图；对齐与 `sizeof` 说明从「后端」段移入该节，位序约定从算法段移入该节
+- README 概述把公开模型三层改为表格，并新增「仓库结构」（文件树 + 建议阅读顺序）；快速开始补示例输出，删去对已移除视图层的历史性措辞，未使用变量 `and_result` 改为输出 `word(0)`（原片段带 `-Wall` 编译会告警）
+- README 算法段明确标注 `bit_*` / `*_into` 只能运行时调用；后端段按「每次处理几个字」写清 AVX2 / NEON 的向量宽度与尾部规则；基准段补运行命令
+- NOTES 已知限制「仅 `bit_*` 非 constexpr」修正为 `bit_*` 与 `*_into`（`*_into` 同样经 `binary_words`，不可在编译期求值）
+- CHANGELOG 清理：版本历史表补 4.1.0 / 4.3.0 / 4.4.0 / 4.5.0；删除指向不存在 tag 与旧组织名 `LessUp/bitcal` 的 404 链接；统一各版本小节标题的同义写法（「新增功能」→「新增」、「错误修复」→「修复」、`⚠️` 破坏性变更 → `💥`）
+
+### 🧪 测试
+
+- 补 `*_into` 混合存储形态的运行时覆盖：`std::array` / C 数组 / 静态 `std::span` / `bit_block` 在同一次调用里分别充当两侧输入与输出。此前 `*_into` 在运行时只用 `bit_block` 实参被调用过，「四类存储可喂给所有算法」在原地算法上只有编译期断言
+- 补编译期契约断言：默认构造为全零、`bit_block` 平凡可复制且为标准布局
+
+### ♻️ 重构
+
+- `examples/basic_usage` 输出整理：标签对齐、十六进制定宽；新增按字分行的二进制位视图，直观展示 `shift_left(lhs, 65)` 的跨字移动与进位；补 `xor_into` 原地形态调用
+- `benchmark_compare` 分区标题去掉历史残留词 `retained`（场景裁剪期的临时叫法，对读者无意义）
+
+### ⚙️ CI 与工具链
+
+- `.gitignore` 补视频制作插件的本地状态目录 `.v2c/` / `.video_agent/`，避免被误提交
+
 ## [4.5.0] - 2026-12-10
 
 ### 💥 破坏性变更
@@ -118,7 +140,7 @@
 - 非 GCC / Clang 编译器下 `BITCAL_FORCEINLINE` 由静默降级为普通 `inline` 改为 `#error`：平台承诺仅为 GCC / Clang，不再保留未经验证的降级分支
 - benchmark 与测试 support 头文件补齐 `<cstddef>`，消除对标准库传递包含的依赖，保持 `std::size_t` 使用自包含
 
-### 🔧 错误修复
+### 🐛 修复
 
 - benchmark 计时从 `high_resolution_clock` 改为 `steady_clock`：libstdc++ 中前者是 `system_clock` 的别名（非单调，受 NTP 调整影响），与 `NOTES.md` 记录的亚纳秒测量伪影教训一致
 - `static_word_range` 排除动态 `std::span` extent，避免将 `std::dynamic_extent` 误当作静态 word 数参与返回型算法模板实例化
@@ -246,7 +268,7 @@
 - `benchmarks/CMakeLists.txt` 删 git commit 探测、`BITCAL_BUILD_TYPE` 宏、`find_package(benchmark)` 与 `BITCAL_HAS_GBENCH` 宏（vcpkg.json 已删，永远找不到，benchmark_harness 自研 `std::chrono`）
 - `benchmarks/benchmark_bitcal.cpp` 删 `#ifdef BITCAL_HAS_GBENCH` 双轨分支（死代码）
 
-### ✨ 新增功能
+### ✨ 新增
 
 - 返回型算法（`bit_and` / `bit_or` / `bit_xor` / `bit_andnot` / `shift_left` / `shift_right`）新增 `bit_block<Bits>` 重载，CTAD 推导 `Bits`：`bit_and(a, b)` 替代 `bit_and<256>(a.view(), b.view())`。原地算法与查询算法不受影响（视图转换已自动生效）
 
@@ -321,14 +343,14 @@
 2. **非拥有型访问** 通过 `bit_view` / `const_bit_view`
 3. **自由算法** 如 `bit_and<Bits>()` 和 `and_into()`
 
-### ⚠️ 破坏性变更
+### 💥 破坏性变更
 
 - **语言基线升级至 C++23**（从 C++17）
 - **新公开模型**：`bit_block` + `bit_view` + 自由算法替代旧的 `bitarray` 中心模型
 - **无兼容层**：旧 `bitarray` API 不再保留
 - **平台重心**：x86-64 现为首要优化目标
 
-### ✨ 新增功能
+### ✨ 新增
 
 - `bit_block<Bits>` — 拥有型定宽存储，x86-64 上保证 32 字节对齐
 - `bit_view` / `const_bit_view` — 用于外部存储的非拥有型字视图
@@ -351,14 +373,10 @@ bitcal/bitcal.hpp          # 唯一稳定公开入口
 
 本版本建立 x86-64 benchmark 基线（结果本地生成、不入库，运行 `benchmarks/` 可执行文件复现）；ARM 路径暂无 benchmark。
 
-### 🔗 链接
-
-- **完整变更日志**: [v3.0.0...v4.0.0](https://github.com/LessUp/bitcal/compare/v3.0.0...v4.0.0)
-
 
 ## [3.0.0] - 2026-05-08
 
-### ⚠️ 破坏性变更
+### 💥 破坏性变更
 
 - 从受支持的公开 API 表面移除了 `bitcal::ops` 命名空间
 - 移除了公开 traits：`is_bitarray`、`is_bitarray_v`、`bitarray_traits`
@@ -376,11 +394,6 @@ bitcal/bitcal.hpp          # 唯一稳定公开入口
 - 仓库安装示例与徽章已统一固定到 `v3.0.0`
 - `vcpkg.json` 包版本已更新为 `3.0.0`
 
-### 🔗 链接
-
-- **完整变更日志**: [v2.1.0...v3.0.0](https://github.com/LessUp/bitcal/compare/v2.1.0...v3.0.0)
-- **下载**: [v3.0.0 发布](https://github.com/LessUp/bitcal/releases/tag/v3.0.0)
-
 
 ## [2.1.0] - 2026-04-16
 
@@ -391,7 +404,7 @@ bitcal/bitcal.hpp          # 唯一稳定公开入口
 - **测试：** bit1024 完整测试覆盖
 - **基础设施：** ARM32 CI 支持，CMake 标志自动检测
 
-### ✨ 新增功能
+### ✨ 新增
 
 - **ANDNOT 运算** — 使用原生 SIMD 指令的 `bitarray::andnot(mask)`
   - SSE: `_mm_andnot_si128`
@@ -410,7 +423,7 @@ bitcal/bitcal.hpp          # 唯一稳定公开入口
 | `clear()` | 循环实现 | `std::memset` | **1.9×** (1024 位) |
 | `reverse()` | 使用临时数组 | 原地操作 | **1.4×** (256 位) |
 
-### 🔧 错误修复
+### 🐛 修复
 
 | 问题 | 平台 | 解决方案 |
 |------|------|---------|
@@ -425,11 +438,6 @@ bitcal/bitcal.hpp          # 唯一稳定公开入口
 
 - 添加 ARM32 交叉编译 CI 作业
 - CMake 自动检测 SIMD 编译器标志
-
-### 🔗 链接
-
-- **完整变更日志**: [v2.0.0...v2.1.0](https://github.com/LessUp/bitcal/compare/v2.0.0...v2.1.0)
-- **下载**: [v2.1.0 发布](https://github.com/LessUp/bitcal/releases/tag/v2.1.0)
 
 ---
 
@@ -448,7 +456,7 @@ bitcal/bitcal.hpp          # 唯一稳定公开入口
 | 依赖项 | 外部（spdlog） | 无（纯头文件） |
 | API 风格 | 单例模式 | 值类型 + 运算符 |
 
-### ✨ 新增功能
+### ✨ 新增
 
 - **纯头文件设计** — 零编译依赖
 - **编译期 SIMD 选择** — 通过 `if constexpr` 自动选择后端
@@ -480,10 +488,6 @@ bitcal/bitcal.hpp          # 唯一稳定公开入口
 - Windows (x86-64, MSVC 2017+)
 - macOS (x86-64, ARM64 Apple Silicon)
 
-### 🔗 链接
-
-- **完整变更日志**: [v1.0...v2.0.0](https://github.com/LessUp/bitcal/releases/tag/v2.0.0)
-
 ### ⚠️ 迁移说明
 
 v1.x **不再维护**。用户应迁移到 v2.x。
@@ -502,7 +506,11 @@ v1.x **不再维护**。用户应迁移到 v2.x。
 
 | 版本 | 日期 | 亮点 |
 |------|------|------|
+| v4.5.0 | 2026-12-10 | 协议封闭、对齐后端无关、平台门禁；`static_word_count_v` |
+| v4.4.0 | 2026-12-09 | 删除视图层，全库宽度安全编译期化 |
+| v4.3.0 | 2026-12-08 | AArch64 NEON 后端，语言基线降至 C++20 |
 | v4.2.0 | 2026-08-20 | 首版 tag + Release：中文注释统一、测试自注册、clang-tidy 进 CI、基准防优化 |
+| v4.1.0 | 2026-07-20 | 定位收敛为业余练习库，移除分发基础设施 |
 | v4.0.0 | 2026-05-15 | C++23 重设计，全新三层架构 |
 | v3.0.0 | 2026-05-08 | 公开接口收口、迁移说明 |
 | v2.1.0 | 2026-04-16 | ANDNOT，性能提升 |

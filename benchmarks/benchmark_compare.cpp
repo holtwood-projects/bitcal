@@ -80,7 +80,7 @@ auto make_unary_bench(const Input& input, Fn fn) {
 }
 
 template <std::size_t Bits>
-void run_retained_cases() {
+void run_cases() {
     std::mt19937_64 rng(42 + Bits);
     const auto lhs_words = make_random_words<Bits>(rng);
     const auto rhs_words = make_random_words<Bits>(rng);
@@ -115,7 +115,7 @@ void run_retained_cases() {
     const auto first_diff_bitset = to_bitset<Bits>(first_diff_words);
     const auto last_diff_bitset = to_bitset<Bits>(last_diff_words);
 
-    std::cout << "\n=== " << Bits << "-bit retained operations ===\n";
+    std::cout << "\n=== " << Bits << "-bit operations ===\n";
     print_header();
 
     auto run_row = [&](const char* op, auto bitcal_fn, auto std_fn) {
@@ -182,11 +182,11 @@ int main() {
               << ", " << bitcal::bench::default_samples << " samples x " << bitcal::bench::default_iterations_per_sample
               << " iterations\n";
 
-    run_retained_cases<128>();
-    run_retained_cases<192>();
-    run_retained_cases<256>();
-    run_retained_cases<320>();
-    run_retained_cases<512>();
+    run_cases<128>();
+    run_cases<192>();
+    run_cases<256>();
+    run_cases<320>();
+    run_cases<512>();
 
     std::cout << "\n";
     return 0;
