@@ -71,7 +71,7 @@ static_assert(test_public_queries_remain_constexpr());
 // constexpr 移位验证：shift_left / shift_right 必须可在常量表达式中使用。
 // 融合单遍内核是纯 scalar 循环，查询与移位都使用普通循环，constexpr 与
 // 运行时共享同一路径。期望值是硬编码的字常量（word 0 为最低有效字）；
-// 覆盖词移+位移混合（65）、bit_shift == 0 的纯词移（64）、count >= Bits 的短路（256）。
+// 覆盖词移+位移混合（65）、bit_shift == 0 的纯词移（64）、count >= Bits 的自然清零（256）。
 constexpr bool test_shifts_remain_constexpr() {
     constexpr std::array<std::uint64_t, 4> words{0x0123456789ABCDEFULL, 0xFEDCBA9876543210ULL, 0xDEADBEEFCAFEBABEULL,
                                                  0x0F0F0F0F0F0F0F0FULL};
@@ -310,7 +310,7 @@ BITCAL_TEST_CASE(test_shift_clears_when_count_exceeds_width_128) {
 }
 
 BITCAL_TEST_CASE(test_shift_handles_size_max_count_256) {
-    // SIZE_MAX 不得导致循环溢出，必须走短路分支
+    // SIZE_MAX 不得导致索引或移位溢出；融合公式对越界项取 0，结果自然清零
     const std::array<std::uint64_t, 4> input_words{0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFFULL,
                                                    0xFFFFFFFFFFFFFFFFULL};
     const auto block = bitcal::bit_block<256>::from_words(input_words);
