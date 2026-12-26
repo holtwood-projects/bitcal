@@ -7,11 +7,13 @@
 #include <cstdint>
 
 #include <array>
+#include <concepts>
 #include <iostream>
 #include <iterator>
 #include <span>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 #include <bitcal/bitcal.hpp>
 
@@ -30,6 +32,12 @@ static_assert(bitcal::is_zero(bitcal::bit_block<256>{}));
 static_assert(bitcal::popcount(bitcal::bit_block<256>{}) == 0);
 static_assert(std::is_trivially_copyable_v<bitcal::bit_block<256>>);
 static_assert(std::is_standard_layout_v<bitcal::bit_block<256>>);
+static_assert(std::equality_comparable<bitcal::bit_block<256>>);
+static_assert(std::regular<bitcal::bit_block<256>>);
+static_assert(bitcal::bit_block<256>{} == bitcal::bit_block<256>{});
+static_assert(!(bitcal::bit_block<256>{} != bitcal::bit_block<256>{}));
+constexpr std::array<std::uint64_t, 4> nonzero_words{1, 0, 0, 0};
+static_assert(bitcal::bit_block<256>::from_words(nonzero_words) != bitcal::bit_block<256>{});
 
 // 公开契约验证：核心类型经 umbrella 头文件可访问
 static_assert(std::is_same_v<decltype(std::declval<bitcal::bit_block<256>>().data()), std::uint64_t*>);
@@ -67,6 +75,29 @@ constexpr bool test_public_queries_remain_constexpr() {
 }
 
 static_assert(test_public_queries_remain_constexpr());
+
+// 二元位运算在常量求值中走 scalar 路径；运行时才进入 SIMD 分派。
+constexpr bool test_binary_operations_remain_constexpr() {
+    constexpr std::array<std::uint64_t, 4> lhs_words{0xF0ULL, 0x0FULL, 1ULL, 0x8000000000000000ULL};
+    constexpr std::array<std::uint64_t, 4> rhs_words{0xFFULL, 0xF0ULL, 1ULL, 0x8000000000000000ULL};
+
+    const auto and_result = bitcal::bit_and(lhs_words, rhs_words);
+    const auto or_result = bitcal::bit_or(lhs_words, rhs_words);
+    const auto xor_result = bitcal::bit_xor(lhs_words, rhs_words);
+    const auto andnot_result = bitcal::bit_andnot(lhs_words, rhs_words);
+
+    std::array<std::uint64_t, 4> and_out{};
+    bitcal::and_into(lhs_words, rhs_words, and_out);
+    std::uint64_t xor_backing[4]{};
+    bitcal::xor_into(lhs_words, rhs_words, std::span<std::uint64_t, 4>(xor_backing, 4));
+
+    return and_result.word(0) == 0xF0ULL && and_result.word(1) == 0 && or_result.word(0) == 0xFFULL &&
+           or_result.word(1) == 0xFFULL && xor_result.word(0) == 0x0FULL && xor_result.word(1) == 0xFFULL &&
+           andnot_result.word(0) == 0 && andnot_result.word(1) == 0x0FULL && and_out[0] == 0xF0ULL && and_out[1] == 0 &&
+           xor_backing[0] == 0x0FULL && xor_backing[1] == 0xFFULL;
+}
+
+static_assert(test_binary_operations_remain_constexpr());
 
 // constexpr 移位验证：shift_left / shift_right 必须可在常量表达式中使用。
 // 融合单遍内核是纯 scalar 循环，查询与移位都使用普通循环，constexpr 与
@@ -676,6 +707,68 @@ static_assert(bitcal::static_word_count_v<std::uint64_t[4]> == 4);
 static_assert(bitcal::static_word_count_v<std::span<std::uint64_t, 4>> == 4);
 static_assert(bitcal::static_word_count_v<std::span<const std::uint64_t, 4>> == 4);
 static_assert(bitcal::static_word_count_v<const bitcal::bit_block<256>> == 4);
+// requires 只有在模板实体的声明中实例化时，非法表达式才按约束失败归约为 false；
+// 直接对具体类型写 requires 会把负向契约测试本身变成硬错误。
+using test_span128 = std::span<const std::uint64_t, 2>;
+using test_span256 = std::span<const std::uint64_t, 4>;
+using test_mut_span128 = std::span<std::uint64_t, 2>;
+using test_mut_span256 = std::span<std::uint64_t, 4>;
+
+template <typename Lhs, typename Rhs>
+concept can_bit_and_with = requires(const Lhs& lhs, const Rhs& rhs) { bitcal::bit_and(lhs, rhs); };
+template <typename Lhs, typename Rhs>
+concept can_bit_or_with = requires(const Lhs& lhs, const Rhs& rhs) { bitcal::bit_or(lhs, rhs); };
+template <typename Lhs, typename Rhs>
+concept can_bit_xor_with = requires(const Lhs& lhs, const Rhs& rhs) { bitcal::bit_xor(lhs, rhs); };
+template <typename Lhs, typename Rhs>
+concept can_bit_andnot_with = requires(const Lhs& lhs, const Rhs& rhs) { bitcal::bit_andnot(lhs, rhs); };
+template <typename Lhs, typename Rhs>
+concept can_equals_with = requires(const Lhs& lhs, const Rhs& rhs) { bitcal::equals(lhs, rhs); };
+template <typename Lhs, typename Rhs, typename Out>
+concept can_and_into_with =
+    requires(const Lhs& lhs, const Rhs& rhs, Out&& out) { bitcal::and_into(lhs, rhs, std::forward<Out>(out)); };
+template <typename Lhs, typename Rhs, typename Out>
+concept can_or_into_with =
+    requires(const Lhs& lhs, const Rhs& rhs, Out&& out) { bitcal::or_into(lhs, rhs, std::forward<Out>(out)); };
+template <typename Lhs, typename Rhs, typename Out>
+concept can_xor_into_with =
+    requires(const Lhs& lhs, const Rhs& rhs, Out&& out) { bitcal::xor_into(lhs, rhs, std::forward<Out>(out)); };
+template <typename Lhs, typename Rhs, typename Out>
+concept can_andnot_into_with =
+    requires(const Lhs& lhs, const Rhs& rhs, Out&& out) { bitcal::andnot_into(lhs, rhs, std::forward<Out>(out)); };
+
+static_assert(can_bit_and_with<test_span256, test_span256>);
+static_assert(can_bit_or_with<test_span256, test_span256>);
+static_assert(can_bit_xor_with<test_span256, test_span256>);
+static_assert(can_bit_andnot_with<test_span256, test_span256>);
+static_assert(can_equals_with<test_span256, test_span256>);
+static_assert(!can_bit_and_with<test_span128, test_span256>);
+static_assert(!can_bit_or_with<test_span128, test_span256>);
+static_assert(!can_bit_xor_with<test_span128, test_span256>);
+static_assert(!can_bit_andnot_with<test_span128, test_span256>);
+static_assert(!can_equals_with<test_span128, test_span256>);
+
+static_assert(can_and_into_with<test_span256, test_span256, test_mut_span256>);
+static_assert(can_or_into_with<test_span256, test_span256, test_mut_span256>);
+static_assert(can_xor_into_with<test_span256, test_span256, test_mut_span256>);
+static_assert(can_andnot_into_with<test_span256, test_span256, test_mut_span256>);
+static_assert(can_and_into_with<test_span256, test_span256, test_mut_span256&>);
+static_assert(can_and_into_with<test_span256, test_span256, const test_mut_span256&>);
+static_assert(can_and_into_with<test_span256, test_span256, const test_mut_span256>);
+static_assert(can_and_into_with<test_span256, test_span256, bitcal::bit_block<256>&>);
+static_assert(can_and_into_with<test_span256, test_span256, std::array<std::uint64_t, 4>&>);
+static_assert(!can_and_into_with<test_span256, test_span256, bitcal::bit_block<256>>);
+static_assert(!can_and_into_with<test_span256, test_span256, std::array<std::uint64_t, 4>>);
+static_assert(!can_and_into_with<test_span256, test_span256, std::span<const std::uint64_t, 4>>);
+static_assert(!can_and_into_with<test_span128, test_span256, test_mut_span256>);
+static_assert(!can_and_into_with<test_span256, test_span256, test_mut_span128>);
+static_assert(!can_or_into_with<test_span128, test_span256, test_mut_span256>);
+static_assert(!can_or_into_with<test_span256, test_span256, test_mut_span128>);
+static_assert(!can_xor_into_with<test_span128, test_span256, test_mut_span256>);
+static_assert(!can_xor_into_with<test_span256, test_span256, test_mut_span128>);
+static_assert(!can_andnot_into_with<test_span128, test_span256, test_mut_span256>);
+static_assert(!can_andnot_into_with<test_span256, test_span256, test_mut_span128>);
+
 static_assert(std::is_same_v<decltype(bitcal::bit_and(std::declval<std::span<const std::uint64_t, 4>>(),
                                                       std::declval<std::span<const std::uint64_t, 4>>())),
                              bitcal::bit_block<256>>);
@@ -733,8 +826,8 @@ BITCAL_TEST_CASE(test_static_word_range_accepts_c_arrays_and_spans) {
     return true;
 }
 
-// bit_block 与 array 形态值等价（运行时：bit_* 非 constexpr）：两者经同一
-// 静态宽度协议求值，array 直接传入同时覆盖隐式 array -> span 转换。
+// bit_block 与 array 形态值等价：两者经同一静态宽度协议求值，
+// array 直接传入同时覆盖隐式 array -> span 转换。
 BITCAL_TEST_CASE(test_block_matches_array_form) {
     const std::array<std::uint64_t, 4> a_words{0xF0F0F0F0F0F0F0F0ULL, 0x0F0F0F0F0F0F0F0FULL, 0, 0};
     const std::array<std::uint64_t, 4> b_words{0xFFFFFFFFFFFFFFFFULL, 0xAAAAAAAAAAAAAAAAULL, 0, 0};
@@ -790,6 +883,20 @@ BITCAL_TEST_CASE(test_into_accepts_mixed_storage_types) {
         BITCAL_ASSERT_EQ(xor_out[i], lhs_words[i] ^ rhs_words[i]);
         BITCAL_ASSERT_EQ(andnot_out.word(i), lhs_words[i] & ~rhs_words[i]);
     }
+    return true;
+}
+
+BITCAL_TEST_CASE(test_into_accepts_temporary_borrowed_span_output) {
+    const std::array<std::uint64_t, 4> lhs_words{0xF0ULL, 0x0FULL, 1ULL, 0x8000000000000000ULL};
+    const std::array<std::uint64_t, 4> rhs_words{0xFFULL, 0xF0ULL, 1ULL, 0x8000000000000000ULL};
+    std::uint64_t backing[4]{};
+
+    bitcal::xor_into(lhs_words, rhs_words, std::span<std::uint64_t, 4>(backing, 4));
+
+    BITCAL_ASSERT_EQ(backing[0], std::uint64_t{0x0FULL});
+    BITCAL_ASSERT_EQ(backing[1], std::uint64_t{0xFFULL});
+    BITCAL_ASSERT_EQ(backing[2], std::uint64_t{0});
+    BITCAL_ASSERT_EQ(backing[3], std::uint64_t{0});
     return true;
 }
 

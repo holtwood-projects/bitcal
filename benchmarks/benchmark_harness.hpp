@@ -12,7 +12,8 @@ namespace bitcal::bench {
 // 成对测量交替先后；warmup 与样本数均为偶数，保证两侧先测次数相同。
 inline constexpr std::size_t default_warmup_iterations = 100;
 inline constexpr std::size_t default_samples = 26;
-inline constexpr std::size_t default_iterations_per_sample = 5000;
+// 亚纳秒操作在 5000 次迭代下的单样本窗口只有数微秒，计时量化噪声占比过高。
+inline constexpr std::size_t default_iterations_per_sample = 50000;
 
 template <typename T>
 inline void do_not_optimize(const T& value) {

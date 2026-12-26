@@ -36,6 +36,7 @@ target_compile_features(bitcal INTERFACE cxx_std_20)
 # dev targets opt into -march=native via BITCAL_NATIVE_ARCH to exercise SIMD paths.
 function(bitcal_setup_dev_target target_name)
   target_link_libraries(${target_name} PRIVATE bitcal)
+  target_compile_options(${target_name} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
   if(BITCAL_NATIVE_ARCH)
     target_compile_options(${target_name} PRIVATE -march=native)
   endif()

@@ -10,6 +10,7 @@
 #include <bit>
 #include <concepts>
 #include <iterator>
+#include <ranges>
 #include <span>
 #include <type_traits>
 
@@ -65,9 +66,16 @@ concept mutable_static_word_range = static_word_range<T> && requires(T& value) {
 
 namespace detail {
 
+// 输出侧的值类别契约：借用视图右值仍指向外部存储，写入可观察；拥有型右值
+// 在调用结束后销毁，写入会被静默丢弃。本协议封闭，span 是其中唯一的借用视图。
+template <typename T>
+concept mutable_static_word_output =
+    mutable_static_word_range<T> &&
+    (std::is_lvalue_reference_v<T&&> || std::ranges::borrowed_range<std::remove_cvref_t<T>>);
+
 // 原地二元运算的共享骨架：宽度一致性在编译期检查，然后进 SIMD/scalar 统一分派。
 template <typename Op, static_word_range Lhs, static_word_range Rhs, mutable_static_word_range Out>
-inline void binary_into(const Lhs& lhs, const Rhs& rhs, Out& out) noexcept {
+constexpr void binary_into(const Lhs& lhs, const Rhs& rhs, Out& out) noexcept {
     constexpr std::size_t words = static_word_extent_v<Lhs>;
     static_assert(words == static_word_extent_v<Rhs>, "bitcal: word counts must match");
     static_assert(words == static_word_extent_v<Out>, "bitcal: word counts must match");
@@ -76,7 +84,7 @@ inline void binary_into(const Lhs& lhs, const Rhs& rhs, Out& out) noexcept {
 
 // 返回型共享骨架：宽度从两侧 extent 推导，结果写入新建块。
 template <typename Op, static_word_range Lhs, static_word_range Rhs>
-[[nodiscard]] inline auto compose_binary(const Lhs& lhs, const Rhs& rhs) noexcept {
+[[nodiscard]] constexpr auto compose_binary(const Lhs& lhs, const Rhs& rhs) noexcept {
     constexpr std::size_t words = static_word_extent_v<Lhs>;
     static_assert(words == static_word_extent_v<Rhs>, "bitcal: word counts must match");
     bit_block<words * 64> out;
@@ -86,60 +94,72 @@ template <typename Op, static_word_range Lhs, static_word_range Rhs>
 
 }  // namespace detail
 
-template <static_word_range Lhs, static_word_range Rhs, mutable_static_word_range Out>
-inline void and_into(const Lhs& lhs, const Rhs& rhs, Out& out) noexcept {
+template <static_word_range Lhs, static_word_range Rhs, typename Out>
+    requires detail::mutable_static_word_output<Out> && (static_word_count_v<Lhs> == static_word_count_v<Rhs>) &&
+             (static_word_count_v<Lhs> == static_word_count_v<Out>)
+constexpr void and_into(const Lhs& lhs, const Rhs& rhs, Out&& out) noexcept {
     detail::binary_into<detail::and_op>(lhs, rhs, out);
 }
 
-template <static_word_range Lhs, static_word_range Rhs, mutable_static_word_range Out>
-inline void or_into(const Lhs& lhs, const Rhs& rhs, Out& out) noexcept {
+template <static_word_range Lhs, static_word_range Rhs, typename Out>
+    requires detail::mutable_static_word_output<Out> && (static_word_count_v<Lhs> == static_word_count_v<Rhs>) &&
+             (static_word_count_v<Lhs> == static_word_count_v<Out>)
+constexpr void or_into(const Lhs& lhs, const Rhs& rhs, Out&& out) noexcept {
     detail::binary_into<detail::or_op>(lhs, rhs, out);
 }
 
-template <static_word_range Lhs, static_word_range Rhs, mutable_static_word_range Out>
-inline void xor_into(const Lhs& lhs, const Rhs& rhs, Out& out) noexcept {
+template <static_word_range Lhs, static_word_range Rhs, typename Out>
+    requires detail::mutable_static_word_output<Out> && (static_word_count_v<Lhs> == static_word_count_v<Rhs>) &&
+             (static_word_count_v<Lhs> == static_word_count_v<Out>)
+constexpr void xor_into(const Lhs& lhs, const Rhs& rhs, Out&& out) noexcept {
     detail::binary_into<detail::xor_op>(lhs, rhs, out);
 }
 
-template <static_word_range Lhs, static_word_range Rhs, mutable_static_word_range Out>
-inline void andnot_into(const Lhs& lhs, const Rhs& rhs, Out& out) noexcept {
+template <static_word_range Lhs, static_word_range Rhs, typename Out>
+    requires detail::mutable_static_word_output<Out> && (static_word_count_v<Lhs> == static_word_count_v<Rhs>) &&
+             (static_word_count_v<Lhs> == static_word_count_v<Out>)
+constexpr void andnot_into(const Lhs& lhs, const Rhs& rhs, Out&& out) noexcept {
     detail::binary_into<detail::andnot_op>(lhs, rhs, out);
 }
 
 template <static_word_range Lhs, static_word_range Rhs>
-[[nodiscard]] inline auto bit_and(const Lhs& lhs, const Rhs& rhs) noexcept {
+    requires(static_word_count_v<Lhs> == static_word_count_v<Rhs>)
+[[nodiscard]] constexpr bit_block<static_word_count_v<Lhs> * 64> bit_and(const Lhs& lhs, const Rhs& rhs) noexcept {
     return detail::compose_binary<detail::and_op>(lhs, rhs);
 }
 
 template <static_word_range Lhs, static_word_range Rhs>
-[[nodiscard]] inline auto bit_or(const Lhs& lhs, const Rhs& rhs) noexcept {
+    requires(static_word_count_v<Lhs> == static_word_count_v<Rhs>)
+[[nodiscard]] constexpr bit_block<static_word_count_v<Lhs> * 64> bit_or(const Lhs& lhs, const Rhs& rhs) noexcept {
     return detail::compose_binary<detail::or_op>(lhs, rhs);
 }
 
 template <static_word_range Lhs, static_word_range Rhs>
-[[nodiscard]] inline auto bit_xor(const Lhs& lhs, const Rhs& rhs) noexcept {
+    requires(static_word_count_v<Lhs> == static_word_count_v<Rhs>)
+[[nodiscard]] constexpr bit_block<static_word_count_v<Lhs> * 64> bit_xor(const Lhs& lhs, const Rhs& rhs) noexcept {
     return detail::compose_binary<detail::xor_op>(lhs, rhs);
 }
 
 template <static_word_range Lhs, static_word_range Rhs>
-[[nodiscard]] inline auto bit_andnot(const Lhs& lhs, const Rhs& rhs) noexcept {
+    requires(static_word_count_v<Lhs> == static_word_count_v<Rhs>)
+[[nodiscard]] constexpr bit_block<static_word_count_v<Lhs> * 64> bit_andnot(const Lhs& lhs, const Rhs& rhs) noexcept {
     return detail::compose_binary<detail::andnot_op>(lhs, rhs);
 }
 
-// 查询保持 scalar 循环：在 <=512 位块上没有稳定 SIMD 收益，普通循环同时支持
-// constexpr 与运行时，不需要分叉。宽度错配与全库一致，是编译错误。
+// 查询不保留手写 SIMD 分派；普通循环同时支持 constexpr 与运行时。equals 用
+// 无分支归约而非提前退出：定宽全扫描成本固定，规整归约更利于编译器生成简洁向量代码。
+// 宽度错配与全库一致，是编译错误。
 template <static_word_range Lhs, static_word_range Rhs>
+    requires(static_word_count_v<Lhs> == static_word_count_v<Rhs>)
 [[nodiscard]] constexpr bool equals(const Lhs& lhs, const Rhs& rhs) noexcept {
     constexpr std::size_t words = static_word_count_v<Lhs>;
-    static_assert(words == static_word_count_v<Rhs>, "bitcal: word counts must match");
     const auto* lhs_data = std::data(lhs);
     const auto* rhs_data = std::data(rhs);
+    std::uint64_t diff = 0;
     for (std::size_t i = 0; i < words; ++i) {
-        if (lhs_data[i] != rhs_data[i]) {
-            return false;
-        }
+        diff |= lhs_data[i] ^ rhs_data[i];
     }
-    return true;
+    return diff == 0;
 }
 
 template <static_word_range Words>

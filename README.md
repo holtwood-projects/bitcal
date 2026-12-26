@@ -8,6 +8,13 @@ BitCal is a small, header-only C++20 library for bitwise operations on fixed-wid
 
 The library supports Linux on x86-64 and AArch64, with compile-time scalar, AVX2, and NEON backends. `<bitcal/bitcal.hpp>` is the only public include.
 
+## Design highlights
+
+- Widths live in the type system: public algorithm signatures reject mismatched word counts through `requires` constraints.
+- The storage protocol is deliberately closed and uses `std::span` directly instead of a custom view layer.
+- Object layout does not depend on the selected SIMD backend; 32-byte alignment is used only when it adds no padding.
+- Performance decisions are benchmark- and disassembly-driven, including the cases where measurements falsified a design. See `NOTES.md`.
+
 ## Small example
 
 ```cpp
@@ -36,7 +43,7 @@ int main() {
 
 ## API in brief
 
-`bit_block<Bits>` owns a fixed-width block. `Bits` must be at least 64 and a multiple of 64. Algorithms can also work directly on `std::array<std::uint64_t, N>`, C arrays, and static-extent `std::span` through the `static_word_range` concept. Widths are taken from the storage type, so a width mismatch is a compile-time error rather than a runtime failure.
+`bit_block<Bits>` owns a fixed-width block. `Bits` must be at least 64 and a multiple of 64. Algorithms can also work directly on `std::array<std::uint64_t, N>`, C arrays, and static-extent `std::span` through the `static_word_range` concept. `mutable_static_word_range` is the type-level writable form used for outputs, and `static_word_count_v<T>` exposes the compile-time word count to generic code. Widths are taken from the storage type, so a width mismatch is a compile-time error rather than a runtime failure.
 
 Main operations:
 
@@ -48,8 +55,10 @@ Main operations:
 Important details:
 
 - `bit_andnot` always means `lhs & ~rhs`.
-- `*_into` operations may alias one of their inputs.
-- Queries and shifts are scalar `constexpr` code. Only binary bitwise operations have SIMD paths.
+- Same-width `bit_block` values support `==` and `!=`; `equals` compares any two storage forms accepted by the protocol.
+- A `*_into` output must be disjoint from each input range or exactly coincide with it; partial overlap is not supported. `copy_words_to()` uses the same exact-overlap rule for self-copy.
+- An owning output object must be an lvalue. A temporary mutable static-extent `std::span` is accepted because it is a non-owning view of external storage.
+- All algorithms are `constexpr`. Binary bitwise operations use SIMD at runtime when available and scalar word loops during constant evaluation.
 - The supported storage types are intentionally closed; `static_word_range` is not a user extension point.
 - Zero-length storage is not part of the protocol.
 
@@ -126,6 +135,13 @@ BitCal 是一个小巧的 C++20 header-only 位运算练习库，操作对象是
 
 当前支持 Linux x86-64 和 AArch64，后端为编译期选定的 scalar、AVX2 或 NEON。唯一公开入口是 `<bitcal/bitcal.hpp>`。
 
+## 设计要点
+
+- 宽度进入类型系统：公开算法签名通过 `requires` 约束在编译期拒绝字数不匹配。
+- 存储协议刻意封闭，直接使用 `std::span`，不发明自定义视图层。
+- 对象布局不随 SIMD 后端变化；只有不引入填充时才启用 32 字节对齐。
+- 性能取舍由基准和反汇编驱动，包括实测证伪后回退的设计。详见 `NOTES.md`。
+
 ## 简单示例
 
 ```cpp
@@ -154,7 +170,7 @@ int main() {
 
 ## API 简介
 
-`bit_block<Bits>` 拥有固定宽度位存储。`Bits` 必须大于等于 64，并且是 64 的倍数。算法也可以通过 `static_word_range` concept 直接接受 `std::array<std::uint64_t, N>`、C 数组和静态长度 `std::span`。宽度从存储类型推导，所以宽度不匹配会在编译期报错，而不是留到运行时。
+`bit_block<Bits>` 拥有固定宽度位存储。`Bits` 必须大于等于 64，并且是 64 的倍数。算法也可以通过 `static_word_range` concept 直接接受 `std::array<std::uint64_t, N>`、C 数组和静态长度 `std::span`。`mutable_static_word_range` 是输出侧使用的类型级可写约束，`static_word_count_v<T>` 则向泛型代码暴露编译期字数。宽度从存储类型推导，所以宽度不匹配会在编译期报错，而不是留到运行时。
 
 主要操作：
 
@@ -166,8 +182,10 @@ int main() {
 几个重要约定：
 
 - `bit_andnot` 的语义固定为 `lhs & ~rhs`。
-- `*_into` 的输出可以和某个输入共用同一块存储。
-- 查询和移位是标量 `constexpr` 实现；只有二元左右位运算有 SIMD 路径。
+- 同宽度 `bit_block` 支持 `==` / `!=`；`equals` 用来比较协议接受的任意两种存储形态。
+- `*_into` 的输出必须与每个输入范围完全不相交，或者与该输入范围完全重合；不支持部分重叠。`copy_words_to()` 的自拷贝也使用同一条完全重合规则。
+- 拥有型输出对象必须是左值；可变的静态长度 `std::span` 临时对象可以作为输出，因为它只是外部存储的非拥有视图。
+- 所有算法都是 `constexpr`。二元位运算在运行时有 SIMD 路径，在常量求值中使用 scalar 逐字循环。
 - 支持的存储类型是刻意封闭的集合，`static_word_range` 不是用户扩展点。
 - 零长度存储不属于这个协议。
 

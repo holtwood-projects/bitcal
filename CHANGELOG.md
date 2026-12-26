@@ -10,27 +10,45 @@
 
 ## [未发布]
 
-### 📚 文档
+### ✨ 新增
 
-- README 新增「存储布局」小节：字序 / 位序 / 移位方向 / 对齐四条约定集中说明，并配 256 位块的 ASCII 布局图；对齐与 `sizeof` 说明从「后端」段移入该节，位序约定从算法段移入该节
-- README 概述把公开模型三层改为表格，并新增「仓库结构」（文件树 + 建议阅读顺序）；快速开始补示例输出，删去对已移除视图层的历史性措辞，未使用变量 `and_result` 改为输出 `word(0)`（原片段带 `-Wall` 编译会告警）
-- README 算法段明确标注 `bit_*` / `*_into` 只能运行时调用；后端段按「每次处理几个字」写清 AVX2 / NEON 的向量宽度与尾部规则；基准段补运行命令
-- NOTES 已知限制「仅 `bit_*` 非 constexpr」修正为 `bit_*` 与 `*_into`（`*_into` 同样经 `binary_words`，不可在编译期求值）
-- CHANGELOG 清理：版本历史表补 4.1.0 / 4.3.0 / 4.4.0 / 4.5.0；删除指向不存在 tag 与旧组织名 `LessUp/bitcal` 的 404 链接；统一各版本小节标题的同义写法（「新增功能」→「新增」、「错误修复」→「修复」、`⚠️` 破坏性变更 → `💥`）
+- `bit_block<Bits>` 增加 C++20 defaulted `operator==`（`!=` 经重写候选自动可用），同宽度块可直接做值相等比较并满足 `std::regular`；`equals()` 继续服务 `bit_block` 与数组 / span 等异构存储形态的比较
+- 全部公开算法统一支持 `constexpr`：`bit_and` / `bit_or` / `bit_xor` / `bit_andnot` 与四个 `*_into` 在常量求值中走 scalar 逐字循环，运行时仍走编译期选定的 AVX2 / NEON / scalar 后端
+- `*_into` 输出接受可变的静态长度 `std::span` 临时对象（如 `and_into(a, b, std::span<std::uint64_t, 4>(ptr, 4))`）：span 是非拥有借用视图，写入效果仍落在外部存储；拥有型输出对象仍必须是左值，防止结果被静默丢弃
+
+### 🐛 修复
+
+- 二元算法与 `equals` 的宽度一致性检查从函数体 `static_assert` 提升到公开签名的 `requires` 约束；返回型二元算法显式返回 `bit_block<static_word_count_v<Lhs> * 64>`，泛型调用方可以用约束探测宽度错配而不触发函数体实例化硬错误
+- 修正 `benchmark_compare` 控制台表格两列宽度，竖线不再错位
+
+### ⚡ 性能
+
+- `equals` 从首字提前退出改为无分支 XOR/OR 归约：GCC 15.1 会把提前退出循环编译成带对齐分派、修复路径与标量兜底的 early-break vectorization，而归约形态在基准覆盖宽度上于 GCC / Clang 都生成紧凑向量代码；绑核 min-of-N 中 `equals(equal/last-diff)<256>` 从 0.90 ns 降至 0.49 ns，`<512>` 从 1.79 ns 降至 1.10 ns。代价是首字不同场景失去早退，取舍证据见 `NOTES.md`
+
+### ♻️ 重构
+
+- `*_into` 与 `copy_words_to()` 的重叠契约精确化为“允许完全重合或完全不相交，禁止部分重叠”；Debug 运行构建用 `std::less` 指针全序检查部分重叠，`shift` 内部融合内核检查任何重叠，Release 与常量求值路径不付出检查成本
+- benchmark 单样本迭代数从 5000 提高到 50000：亚纳秒操作的单样本窗口从数微秒扩大到数十微秒，降低计时量化与短时噪声占比，本机完整运行仍约 0.3 秒
+- `examples/basic_usage` 输出整理：标签对齐、十六进制定宽；新增按字分行的二进制位视图，直观展示 `shift_left(lhs, 65)` 的跨字移动与进位；补 `xor_into` 原地形态调用
+- `benchmark_compare` 分区标题去掉历史残留词 `retained`（场景裁剪期的临时叫法，对读者无意义）
 
 ### 🧪 测试
 
 - 补 `*_into` 混合存储形态的运行时覆盖：`std::array` / C 数组 / 静态 `std::span` / `bit_block` 在同一次调用里分别充当两侧输入与输出。此前 `*_into` 在运行时只用 `bit_block` 实参被调用过，「四类存储可喂给所有算法」在原地算法上只有编译期断言
-- 补编译期契约断言：默认构造为全零、`bit_block` 平凡可复制且为标准布局
+- 补编译期契约断言：默认构造为全零、`bit_block` 平凡可复制且为标准布局、`std::regular` 与同类型 `==` / `!=`
+- 补二元位运算的 `static_assert` 常量求值覆盖（含 `*_into` 写入局部数组与临时静态 `std::span` 输出），并补临时借用 span 输出的运行时结果断言
+- 补宽度错配的负向 concept 契约断言：四个返回型二元算法、四个 `*_into` 与 `equals` 在输入或输出 128/256 位混用时都不可调用；同时断言拥有型右值输出与只读 span 输出被拒绝、借用 span 左值 / const 左值 / 右值被接受
 - 修正两处移位测试注释：`count >= Bits` 与 `SIZE_MAX` 用例由融合公式自然清零，不再沿用已删除的「短路分支」说法
 
-### ♻️ 重构
+### 📚 文档
 
-- `examples/basic_usage` 输出整理：标签对齐、十六进制定宽；新增按字分行的二进制位视图，直观展示 `shift_left(lhs, 65)` 的跨字移动与进位；补 `xor_into` 原地形态调用
-- `benchmark_compare` 分区标题去掉历史残留词 `retained`（场景裁剪期的临时叫法，对读者无意义）
+- README 重写为中英双语同文件并前置设计要点：用简短示例、API 简介、位布局、后端、CMake 集成、构建与基准说明替代原长参考页；公开协议、`static_word_count_v` / `mutable_static_word_range`、输出值类别、完全重合规则、`operator==` 与全 API `constexpr` 都在使用入口中可见
+- NOTES 记录输出值类别与重叠契约、`std::is_constant_evaluated` 常量求值分叉，以及 GCC 15 early-break vectorization 导致 `equals` 改用无分支归约的测量 / 反汇编证据；删除已修复的「`bit_*` / `*_into` 非 constexpr」限制
+- CHANGELOG 清理：版本历史表补 4.1.0 / 4.3.0 / 4.4.0 / 4.5.0；删除指向不存在 tag 与旧组织名 `LessUp/bitcal` 的 404 链接；统一各版本小节标题的同义写法（「新增功能」→「新增」、「错误修复」→「修复」、`⚠️` 破坏性变更 → `💥`）
 
 ### ⚙️ CI 与工具链
 
+- dev target 启用 `-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion`：告警只加在测试 / 示例 / benchmark 开发目标上，不污染 `bitcal` INTERFACE 目标
 - `.gitignore` 补视频制作插件的本地状态目录 `.v2c/` / `.video_agent/`，避免被误提交
 - 删除远端残留的 `main` 分支并将 CI 触发分支收窄为 `[master]`：`main` 是一次未完成迁移的残留，仅有 CI 触发收窄一个独有提交，全部开发、tag 与默认分支始终在 `master`
 

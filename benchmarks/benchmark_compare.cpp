@@ -28,8 +28,8 @@ void print_header() {
 
 void print_row(const std::string& op, const double bitcal_ns, const double std_ns) {
     const auto ratio = bitcal_ns == 0.0 ? 0.0 : (std_ns / bitcal_ns);
-    std::cout << "| " << std::left << std::setw(24) << op << "| " << std::right << std::setw(17) << std::fixed
-              << std::setprecision(2) << bitcal_ns << " | " << std::setw(22) << std_ns << " | " << std::setw(9)
+    std::cout << "| " << std::left << std::setw(24) << op << "| " << std::right << std::setw(15) << std::fixed
+              << std::setprecision(2) << bitcal_ns << " | " << std::setw(20) << std_ns << " | " << std::setw(9)
               << std::setprecision(2) << ratio << "x |\n";
 }
 

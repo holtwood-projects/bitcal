@@ -19,7 +19,7 @@ BitCal 是一个 C++20、header-only、实验性质的 SIMD 位运算练习库�
 
 - 代码真相：`include/bitcal/`
 - 行为真相：`tests/test_bitcal.cpp`
-- 使用入口：`README.md`（中文为准）
+- 使用入口：`README.md`（中英双语同文件，中文语义为准）
 - 变更记录：根 `CHANGELOG.md`（中文为准）
 - 设计取舍与已知限制：根 `NOTES.md`（中文为准）
 
@@ -76,7 +76,7 @@ BitCal 是一个 C++20、header-only、实验性质的 SIMD 位运算练习库�
 ## 5. 文档约束
 
 - 不维护 Markdown/HTML 双轨镜像
-- README / CHANGELOG 单语（中文为准），不保留 `.zh-CN` 镜像
+- README 中英双语同文件（中文语义为准）；CHANGELOG 单语（中文为准），不保留 `.zh-CN` 镜像
 - 不保留独立文档站点（已删 `docs/`）；README 承载全部对外说明
 
 ## 6. AI 工具链约束

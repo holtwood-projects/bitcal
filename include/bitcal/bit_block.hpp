@@ -2,6 +2,8 @@
 
 #include "config.hpp"
 
+#include "detail/overlap.hpp"
+
 #include <cassert>
 
 #include <array>
@@ -22,6 +24,8 @@ public:
     static constexpr std::size_t word_count = Bits / 64;
 
     constexpr bit_block() noexcept = default;
+
+    friend constexpr bool operator==(const bit_block&, const bit_block&) noexcept = default;
 
     [[nodiscard]] static constexpr bit_block from_words(std::span<const std::uint64_t, word_count> words) noexcept {
         bit_block out;
@@ -53,7 +57,11 @@ public:
     }
 
     constexpr void copy_words_to(std::span<std::uint64_t, word_count> out) const noexcept {
-        // 逐 word 赋值支持与块自身完全重合的自拷贝，不承诺任意部分重叠。
+        // 完全重合的自拷贝是空操作；提前返回也避免编译器把它折叠成禁止重叠的 memcpy。
+        detail::assert_output_words_overlap_only_if_identical(out.data(), words_.data(), word_count);
+        if (out.data() == words_.data()) {
+            return;
+        }
         for (std::size_t i = 0; i < word_count; ++i) {
             out[i] = words_[i];
         }
