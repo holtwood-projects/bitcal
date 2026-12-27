@@ -8,7 +8,7 @@
 
 ### 全库宽度安全编译期化；视图层即 std::span，不发明自定义视图类型
 
-BitCal 只服务固定宽度场景（SHA 指纹、AES 块、SIMD 字块），而固定宽度意味着宽度在编译期已知。因此全库统一为静态宽度协议：`bit_block` / `std::array` / C 数组 / 静态 `std::span` 经 `static_word_range` concept 喂给所有算法（含 `*_into` 与查询），宽度错配一律是编译错误。宽度相等条件直接写在公开算法签名的 `requires` 约束中，泛型调用方可以在约束层探测可调用性；返回型二元算法显式返回 `bit_block<static_word_count_v<Lhs> * 64>`，避免 `auto` 返回类型为了推导返回类型而实例化函数体，把本可约束失败的问题变成硬错误。
+BitCal 只服务固定宽度场景（SHA 指纹、AES 块、SIMD 字块），而固定宽度意味着宽度在编译期已知。因此全库统一为静态宽度协议：`bit_block` / `std::array` / C 数组 / 静态 `std::span` 经 `static_word_range` concept 喂给所有算法（含 `*_into` 与查询），宽度错配一律是编译错误。宽度相等条件直接写在公开算法签名的 `requires` 约束中，泛型调用方可以在约束层探测可调用性；全部返回型算法（`bit_*` 与 `shift_*`）显式返回 `bit_block<static_word_count_v<...> * 64>`，避免 `auto` 返回类型为了推导返回类型而实例化函数体，把本可约束失败的问题变成硬错误。
 
 `*_into` 输出侧由 `mutable_static_word_range` 排除只读存储，并按值类别区分拥有对象与借用视图：拥有型输出必须是左值，否则写入会随临时对象销毁而被静默丢弃；静态 `std::span<std::uint64_t, N>` 是非拥有借用视图，允许以临时对象传入，因为写入效果仍发生在外部存储上。
 

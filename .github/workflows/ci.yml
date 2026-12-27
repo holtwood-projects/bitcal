@@ -100,6 +100,25 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure -C Release
 
+      # Exercise Debug assertions (overlap and bounds checks) without adding a new CI job.
+      - name: Configure (Debug)
+        env:
+          CC: clang
+          CXX: clang++
+        run: |
+          cmake -S . -B build-debug \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DBITCAL_BUILD_TESTS=ON \
+            -DBITCAL_BUILD_EXAMPLES=OFF \
+            -DBITCAL_NATIVE_ARCH=OFF \
+            -DCMAKE_CXX_FLAGS="-mavx2"
+
+      - name: Build (Debug)
+        run: cmake --build build-debug --config Debug -j"$(nproc)"
+
+      - name: Test (Debug)
+        run: ctest --test-dir build-debug --output-on-failure -C Debug
+
   build-and-test-arm64:
     name: Linux arm64 GCC
     runs-on: ubuntu-24.04-arm

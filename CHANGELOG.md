@@ -18,7 +18,7 @@
 
 ### 🐛 修复
 
-- 二元算法与 `equals` 的宽度一致性检查从函数体 `static_assert` 提升到公开签名的 `requires` 约束；返回型二元算法显式返回 `bit_block<static_word_count_v<Lhs> * 64>`，泛型调用方可以用约束探测宽度错配而不触发函数体实例化硬错误
+- 二元算法与 `equals` 的宽度一致性检查从函数体 `static_assert` 提升到公开签名的 `requires` 约束；全部返回型算法（`bit_*` 与 `shift_*`）显式返回 `bit_block<static_word_count_v<...> * 64>`，泛型调用方可以用约束探测宽度错配而不触发函数体实例化硬错误
 - 修正 `benchmark_compare` 控制台表格两列宽度，竖线不再错位
 
 ### ⚡ 性能
@@ -36,8 +36,8 @@
 
 - 补 `*_into` 混合存储形态的运行时覆盖：`std::array` / C 数组 / 静态 `std::span` / `bit_block` 在同一次调用里分别充当两侧输入与输出。此前 `*_into` 在运行时只用 `bit_block` 实参被调用过，「四类存储可喂给所有算法」在原地算法上只有编译期断言
 - 补编译期契约断言：默认构造为全零、`bit_block` 平凡可复制且为标准布局、`std::regular` 与同类型 `==` / `!=`
-- 补二元位运算的 `static_assert` 常量求值覆盖（含 `*_into` 写入局部数组与临时静态 `std::span` 输出），并补临时借用 span 输出的运行时结果断言
-- 补宽度错配的负向 concept 契约断言：四个返回型二元算法、四个 `*_into` 与 `equals` 在输入或输出 128/256 位混用时都不可调用；同时断言拥有型右值输出与只读 span 输出被拒绝、借用 span 左值 / const 左值 / 右值被接受
+- 补二元位运算的 `static_assert` 常量求值覆盖（含全部四个 `*_into`、局部数组与临时静态 `std::span` 输出及 `copy_words_to` 编译期自拷贝），并补临时借用 span 输出与同数组首尾相邻不重叠子区间的运行时断言
+- 补宽度错配的负向 concept 契约断言：四个返回型二元算法、四个 `*_into` 与 `equals` 在输入或输出 128/256 位混用时都不可调用；同时断言拥有型右值输出、const 左值与只读 span 输出被拒绝，借用 span 左值 / const 左值 / 右值与可写 C 数组被接受
 - 修正两处移位测试注释：`count >= Bits` 与 `SIZE_MAX` 用例由融合公式自然清零，不再沿用已删除的「短路分支」说法
 
 ### 📚 文档
@@ -49,6 +49,7 @@
 ### ⚙️ CI 与工具链
 
 - dev target 启用 `-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion`：告警只加在测试 / 示例 / benchmark 开发目标上，不污染 `bitcal` INTERFACE 目标
+- CI 的 `Linux x64 Clang` job 增加 Debug 构型测试步骤：不新增 job，同时让 CI 实际执行重叠与越界 Debug 断言
 - `.gitignore` 补视频制作插件的本地状态目录 `.v2c/` / `.video_agent/`，避免被误提交
 - 删除远端残留的 `main` 分支并将 CI 触发分支收窄为 `[master]`：`main` 是一次未完成迁移的残留，仅有 CI 触发收窄一个独有提交，全部开发、tag 与默认分支始终在 `master`
 

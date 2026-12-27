@@ -51,7 +51,8 @@ static_assert(BITCAL_VERSION == ((4 << 16) | (5 << 8) | 0));
 
 constexpr bool test_block_word_roundtrip_is_constexpr() {
     constexpr std::array<std::uint64_t, 4> input_words{0x1ULL, 0x2ULL, 0x3ULL, 0x4ULL};
-    const auto block = bitcal::bit_block<256>::from_words(input_words);
+    auto block = bitcal::bit_block<256>::from_words(input_words);
+    block.copy_words_to(block.words());
 
     std::array<std::uint64_t, 4> output_words{};
     block.copy_words_to(output_words);
@@ -88,13 +89,22 @@ constexpr bool test_binary_operations_remain_constexpr() {
 
     std::array<std::uint64_t, 4> and_out{};
     bitcal::and_into(lhs_words, rhs_words, and_out);
+    bitcal::bit_block<256> or_out{};
+    bitcal::or_into(lhs_words, rhs_words, or_out.words());
     std::uint64_t xor_backing[4]{};
     bitcal::xor_into(lhs_words, rhs_words, std::span<std::uint64_t, 4>(xor_backing, 4));
+    std::array<std::uint64_t, 4> andnot_out{};
+    bitcal::andnot_into(lhs_words, rhs_words, andnot_out);
 
-    return and_result.word(0) == 0xF0ULL && and_result.word(1) == 0 && or_result.word(0) == 0xFFULL &&
-           or_result.word(1) == 0xFFULL && xor_result.word(0) == 0x0FULL && xor_result.word(1) == 0xFFULL &&
-           andnot_result.word(0) == 0 && andnot_result.word(1) == 0x0FULL && and_out[0] == 0xF0ULL && and_out[1] == 0 &&
-           xor_backing[0] == 0x0FULL && xor_backing[1] == 0xFFULL;
+    return and_result == bitcal::bit_block<256>::from_words(and_out) && or_result == or_out &&
+           xor_result == bitcal::bit_block<256>::from_words(xor_backing) &&
+           andnot_result == bitcal::bit_block<256>::from_words(andnot_out) && and_result.word(0) == 0xF0ULL &&
+           and_result.word(1) == 0 && and_result.word(2) == 1ULL && and_result.word(3) == 0x8000000000000000ULL &&
+           or_result.word(0) == 0xFFULL && or_result.word(1) == 0xFFULL && or_result.word(2) == 1ULL &&
+           or_result.word(3) == 0x8000000000000000ULL && xor_result.word(0) == 0x0FULL &&
+           xor_result.word(1) == 0xFFULL && xor_result.word(2) == 0 && xor_result.word(3) == 0 &&
+           andnot_result.word(0) == 0 && andnot_result.word(1) == 0x0FULL && andnot_result.word(2) == 0 &&
+           andnot_result.word(3) == 0;
 }
 
 static_assert(test_binary_operations_remain_constexpr());
@@ -757,6 +767,10 @@ static_assert(can_and_into_with<test_span256, test_span256, const test_mut_span2
 static_assert(can_and_into_with<test_span256, test_span256, const test_mut_span256>);
 static_assert(can_and_into_with<test_span256, test_span256, bitcal::bit_block<256>&>);
 static_assert(can_and_into_with<test_span256, test_span256, std::array<std::uint64_t, 4>&>);
+static_assert(can_and_into_with<test_span256, test_span256, std::uint64_t (&)[4]>);
+static_assert(!can_and_into_with<test_span256, test_span256, const bitcal::bit_block<256>&>);
+static_assert(!can_and_into_with<test_span256, test_span256, const std::array<std::uint64_t, 4>&>);
+static_assert(!can_and_into_with<test_span256, test_span256, const std::uint64_t (&)[4]>);
 static_assert(!can_and_into_with<test_span256, test_span256, bitcal::bit_block<256>>);
 static_assert(!can_and_into_with<test_span256, test_span256, std::array<std::uint64_t, 4>>);
 static_assert(!can_and_into_with<test_span256, test_span256, std::span<const std::uint64_t, 4>>);
@@ -897,6 +911,33 @@ BITCAL_TEST_CASE(test_into_accepts_temporary_borrowed_span_output) {
     BITCAL_ASSERT_EQ(backing[1], std::uint64_t{0xFFULL});
     BITCAL_ASSERT_EQ(backing[2], std::uint64_t{0});
     BITCAL_ASSERT_EQ(backing[3], std::uint64_t{0});
+    return true;
+}
+
+// 同一底层数组上首尾相邻（[0..4) 与 [4..8)）属于不相交半开区间，
+// 在 Debug 构建下验证重叠检测的边界条件不会把相邻切片误判为部分重叠。
+BITCAL_TEST_CASE(test_adjacent_non_overlapping_spans_succeed) {
+    std::array<std::uint64_t, 8> storage{0xF0ULL, 0x0FULL, 0xAAULL, 0x55ULL, 0xFFULL, 0xF0ULL, 0x0FULL, 0xFFULL};
+    const std::span<const std::uint64_t, 4> lo_in(storage.data(), 4);
+    const std::span<const std::uint64_t, 4> hi_in(storage.data() + 4, 4);
+
+    bitcal::and_into(lo_in, hi_in, std::span<std::uint64_t, 4>(storage.data() + 4, 4));
+    BITCAL_ASSERT_EQ(storage[4], std::uint64_t{0xF0ULL});
+    BITCAL_ASSERT_EQ(storage[5], std::uint64_t{0x00ULL});
+    BITCAL_ASSERT_EQ(storage[6], std::uint64_t{0x0AULL});
+    BITCAL_ASSERT_EQ(storage[7], std::uint64_t{0x55ULL});
+
+    bitcal::xor_into(lo_in, hi_in, std::span<std::uint64_t, 4>(storage.data(), 4));
+    BITCAL_ASSERT_EQ(storage[0], std::uint64_t{0x00ULL});
+    BITCAL_ASSERT_EQ(storage[1], std::uint64_t{0x0FULL});
+    BITCAL_ASSERT_EQ(storage[2], std::uint64_t{0xA0ULL});
+    BITCAL_ASSERT_EQ(storage[3], std::uint64_t{0x00ULL});
+
+    const auto hi_block = bitcal::bit_block<256>::from_words(hi_in);
+    hi_block.copy_words_to(std::span<std::uint64_t, 4>(storage.data(), 4));
+    for (std::size_t i = 0; i < 4; ++i) {
+        BITCAL_ASSERT_EQ(storage[i], storage[i + 4]);
+    }
     return true;
 }
 

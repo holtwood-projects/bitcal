@@ -25,7 +25,7 @@ public:
 
     constexpr bit_block() noexcept = default;
 
-    friend constexpr bool operator==(const bit_block&, const bit_block&) noexcept = default;
+    [[nodiscard]] friend constexpr bool operator==(const bit_block&, const bit_block&) noexcept = default;
 
     [[nodiscard]] static constexpr bit_block from_words(std::span<const std::uint64_t, word_count> words) noexcept {
         bit_block out;

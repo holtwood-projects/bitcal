@@ -186,7 +186,8 @@ template <static_word_range Words>
 // 融合内核对任意 count 天然正确（越界项取 0，含 count >= 宽度），无需特判；
 // 结果写入新建块，in/out 永不重叠，满足内核的不重叠前置条件。
 template <static_word_range Words>
-[[nodiscard]] constexpr auto shift_left(const Words& value, const std::size_t count) noexcept {
+[[nodiscard]] constexpr bit_block<static_word_count_v<Words> * 64> shift_left(const Words& value,
+                                                                              const std::size_t count) noexcept {
     constexpr std::size_t words = static_word_count_v<Words>;
     bit_block<words * 64> out;
     detail::shift_left_fused<words>(out.data(), std::data(value), count);
@@ -194,7 +195,8 @@ template <static_word_range Words>
 }
 
 template <static_word_range Words>
-[[nodiscard]] constexpr auto shift_right(const Words& value, const std::size_t count) noexcept {
+[[nodiscard]] constexpr bit_block<static_word_count_v<Words> * 64> shift_right(const Words& value,
+                                                                               const std::size_t count) noexcept {
     constexpr std::size_t words = static_word_count_v<Words>;
     bit_block<words * 64> out;
     detail::shift_right_fused<words>(out.data(), std::data(value), count);

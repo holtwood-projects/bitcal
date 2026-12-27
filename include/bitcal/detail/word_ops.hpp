@@ -6,7 +6,9 @@
 #include <cstddef>
 #include <cstdint>
 
+#if BITCAL_HAS_AVX2 || BITCAL_HAS_NEON
 #include <type_traits>
+#endif
 
 namespace bitcal::detail {
 
@@ -123,6 +125,7 @@ constexpr void binary_words(const std::uint64_t* lhs, const std::uint64_t* rhs, 
     assert_output_words_overlap_only_if_identical(out, rhs, N);
 
     std::size_t i = 0;
+#if BITCAL_HAS_AVX2 || BITCAL_HAS_NEON
     if (!std::is_constant_evaluated()) {
 #if BITCAL_HAS_AVX2
         for (; i + 4 <= N; i += 4) {
@@ -138,6 +141,7 @@ constexpr void binary_words(const std::uint64_t* lhs, const std::uint64_t* rhs, 
         }
 #endif
     }
+#endif
 
     for (; i < N; ++i) {
         out[i] = Op::word(lhs[i], rhs[i]);
