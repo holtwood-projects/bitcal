@@ -485,6 +485,12 @@ BITCAL_TEST_CASE(test_queries_cover_tail_widths) {
     return tail_320 && tail_384;
 }
 
+BITCAL_TEST_CASE(test_queries_cover_vector_widths) {
+    const bool full_256 = check_query_patterns<256>();
+    const bool full_512 = check_query_patterns<512>();
+    return full_256 && full_512;
+}
+
 BITCAL_TEST_CASE(test_equals_full_scan_256_and_512) {
     // 256 位（4 word）：word(0..2) 相同、word(3) 不同，覆盖完整扫描的部分相等边界。
     {

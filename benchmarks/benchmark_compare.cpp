@@ -155,6 +155,24 @@ void run_cases() {
         "bit_andnot", [](const auto& a, const auto& b) { return bitcal::bit_andnot(a, b); },
         [](const auto& a, const auto& b) { return a & ~b; });
 
+    bitcal::bit_block<Bits> into_block{};
+    std::bitset<Bits> into_bitset{};
+    run_row(
+        "andnot_into",
+        [&] {
+            bitcal::bench::do_not_optimize(lhs_block);
+            bitcal::bench::do_not_optimize(rhs_block);
+            bitcal::andnot_into(lhs_block, rhs_block, into_block);
+            bitcal::bench::do_not_optimize(into_block);
+        },
+        [&] {
+            bitcal::bench::do_not_optimize(lhs_bitset);
+            bitcal::bench::do_not_optimize(rhs_bitset);
+            into_bitset = lhs_bitset;
+            into_bitset &= ~rhs_bitset;
+            bitcal::bench::do_not_optimize(into_bitset);
+        });
+
     run_row("popcount", make_unary_bench(lhs_block, [](const auto& v) { return bitcal::popcount(v); }),
             make_unary_bench(lhs_bitset, [](const auto& v) { return v.count(); }));
 

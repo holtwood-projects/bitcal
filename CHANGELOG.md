@@ -24,11 +24,12 @@
 ### ⚡ 性能
 
 - `equals` 从首字提前退出改为无分支 XOR/OR 归约：GCC 15.1 会把提前退出循环编译成带对齐分派、修复路径与标量兜底的 early-break vectorization，而归约形态在基准覆盖宽度上于 GCC / Clang 都生成紧凑向量代码；绑核 min-of-N 中 `equals(equal/last-diff)<256>` 从 0.90 ns 降至 0.49 ns，`<512>` 从 1.79 ns 降至 1.10 ns。代价是首字不同场景失去早退，取舍证据见 `NOTES.md`
+- `is_zero` 同步改为无分支 OR 归约（`acc |= data[i]`）：GCC 15.1 `-mavx2` 下从 4~8 条 `cmpq + jne` 降为无分支 `vmovdqu + (vpor) + vptest + sete`，绑核 min-of-N 中 `<256>` 从 0.57–0.66 ns 降至 0.35–0.40 ns，`<512>` 从 0.66–1.13 ns 降至 0.49 ns（全面快于 `std::bitset::none()`）；Clang 18 `-mno-avx2` 256/320/512 位全模式亦提速 1.10x–1.44x。取舍与实证见 `NOTES.md`
 
 ### ♻️ 重构
 
 - `*_into` 与 `copy_words_to()` 的重叠契约精确化为“允许完全重合或完全不相交，禁止部分重叠”；Debug 运行构建用 `std::less` 指针全序检查部分重叠，`shift` 内部融合内核检查任何重叠，Release 与常量求值路径不付出检查成本
-- benchmark 单样本迭代数从 5000 提高到 50000：亚纳秒操作的单样本窗口从数微秒扩大到数十微秒，降低计时量化与短时噪声占比，本机完整运行仍约 0.3 秒
+- benchmark 单样本迭代数从 5000 提高到 50000：亚纳秒操作的单样本窗口从数微秒扩大到数十微秒，降低计时量化与短时噪声占比，本机完整运行仍约 0.3 秒；并补一行 `andnot_into` 原地写入基准（对比 `out = a; out &= ~b`）覆盖 `*_into` 路径
 - `examples/basic_usage` 输出整理：标签对齐、十六进制定宽；新增按字分行的二进制位视图，直观展示 `shift_left(lhs, 65)` 的跨字移动与进位；补 `xor_into` 原地形态调用
 - `benchmark_compare` 分区标题去掉历史残留词 `retained`（场景裁剪期的临时叫法，对读者无意义）
 
@@ -38,12 +39,13 @@
 - 补编译期契约断言：默认构造为全零、`bit_block` 平凡可复制且为标准布局、`std::regular` 与同类型 `==` / `!=`
 - 补二元位运算的 `static_assert` 常量求值覆盖（含全部四个 `*_into`、局部数组与临时静态 `std::span` 输出及 `copy_words_to` 编译期自拷贝），并补临时借用 span 输出与同数组首尾相邻不重叠子区间的运行时断言
 - 补宽度错配的负向 concept 契约断言：四个返回型二元算法、四个 `*_into` 与 `equals` 在输入或输出 128/256 位混用时都不可调用；同时断言拥有型右值输出、const 左值与只读 span 输出被拒绝，借用 span 左值 / const 左值 / 右值与可写 C 数组被接受
+- 补 `test_queries_cover_vector_widths`：覆盖 256 / 512 位全零、首字最低位、末字最高位与首末字不等边界，锁定无分支归约在向量宽度上无位截断遗漏
 - 修正两处移位测试注释：`count >= Bits` 与 `SIZE_MAX` 用例由融合公式自然清零，不再沿用已删除的「短路分支」说法
 
 ### 📚 文档
 
 - README 重写为中英双语同文件并前置设计要点：用简短示例、API 简介、位布局、后端、CMake 集成、构建与基准说明替代原长参考页；公开协议、`static_word_count_v` / `mutable_static_word_range`、输出值类别、完全重合规则、`operator==` 与全 API `constexpr` 都在使用入口中可见
-- NOTES 记录输出值类别与重叠契约、`std::is_constant_evaluated` 常量求值分叉，以及 GCC 15 early-break vectorization 导致 `equals` 改用无分支归约的测量 / 反汇编证据；删除已修复的「`bit_*` / `*_into` 非 constexpr」限制
+- NOTES 记录输出值类别与重叠契约、`std::is_constant_evaluated` 常量求值分叉、`equals` / `is_zero` 改用无分支归约的测量与反汇编证据，以及证伪 AVX2 128-bit 二级尾部与拆分 shift 内核的对照结论；删除已修复的「`bit_*` / `*_into` 非 constexpr」限制
 - CHANGELOG 清理：版本历史表补 4.1.0 / 4.3.0 / 4.4.0 / 4.5.0；删除指向不存在 tag 与旧组织名 `LessUp/bitcal` 的 404 链接；统一各版本小节标题的同义写法（「新增功能」→「新增」、「错误修复」→「修复」、`⚠️` 破坏性变更 → `💥`）
 
 ### ⚙️ CI 与工具链

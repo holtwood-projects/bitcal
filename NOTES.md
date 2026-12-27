@@ -40,6 +40,12 @@ AArch64 默认具备 NEON（编译器定义 `__ARM_NEON`），因此 ARM64 的 `
 
 后端在编译期由 `BITCAL_HAS_AVX2` / `BITCAL_HAS_NEON` 固定，不做运行时探测或后端抽象。
 
+### AVX2 尾部直接回落 scalar，不加 128-bit SSE2 中间层
+
+在 x86-64 AVX2 路径下，4 字主循环之后的尾部（以及 128/192 位整块）直接回落到普通逐字循环，不额外引入 `__m128i`（`_mm_loadu_si128` / `_mm_and_si128`）二级尾部。实测（GCC 15 / Clang 18 绑核对照）将其证伪：
+- 单块返回型调用上，增加 128-bit 尾部在 128/192/384 位上收益接近 `1.00x`；
+- 在连续 `bit_block<128>` / `<192>` 数组批处理（64 块流式 `and_into`）上，普通逐字尾部允许 GCC 15 跨块外层向量化到 256-bit AVX2（10.53 / 14.77 ns），而手写 `__m128i` intrinsics 反而阻断外层向量化，导致批处理退化至 47.68 / 64.84 ns（**慢 4.4–4.5 倍**）。
+
 ### 查询算法不保留手写 SIMD 分派
 
 `popcount` 本来就是逐字 `std::popcount` 循环；`is_zero` 和 `equals` 的手写 AVX2 分派已删除，源层统一为普通逐字循环。`benchmark_compare` 覆盖全零/首字/末字、相等/首字不同/末字不同模式，避免只测首字提前返回。
@@ -70,6 +76,19 @@ AArch64 默认具备 NEON（编译器定义 `__ARM_NEON`），因此 ARM64 的 `
 
 无分支归约在 GCC / Clang 下都形成规整 XOR/OR reduction（256 位一条 YMM 归约，512 位两条 YMM 归约后 `vpor`），不再依赖编译器对 early-break 循环的修复式向量化。代价是首字不同场景失去早退：Clang 18 的 256/512 位首字不同行约从 0.22/0.45 ns 升至 0.30/0.56 ns，GCC 15 的 192/320 位也出现类似亚纳秒级回退。接受该代价：定宽小块的全扫描成本固定且本来就在纳秒级，稳定最坏情况与跨编译器代码生成比数据依赖早退更符合本库定位。旧记录中“`equals` 与 `std::bitset` 生成逐字节相同 scalar 代码”只在当时的编译器版本与上下文成立，不能作为跨版本事实。
 
+`is_zero` 基于相同机制一并改为无分支 OR 归约（`acc |= data[i]`，最后判断 `acc == 0`）。GCC 15.1（`-O3 -mavx2`）原先对提前退出循环逐字生成 4~8 条 `cmpq $0 + jne`（与 `std::bitset::none()` 相同），改为 OR 归约后降为无分支 `vmovdqu + (vpor) + vptest + sete`；`-mno-avx2` 标量构建下 GCC / Clang 也会降为无分支 SSE2 `por` 归约。绑核 min-of-N（26 样本 × 50000 迭代，GCC 15.1 `-mavx2`）：
+
+| 场景 | 提前退出 | 无分支归约 | std::bitset |
+|------|---------:|-----------:|------------:|
+| `is_zero(all-zero)<256>` | 0.57 ns | 0.35 ns | 0.58 ns |
+| `is_zero(first-set)<256>` | 0.66 ns | 0.35 ns | 0.66 ns |
+| `is_zero(last-set)<256>` | 0.58 ns | 0.40 ns | 0.58 ns |
+| `is_zero(all-zero)<512>` | 1.13 ns | 0.49 ns | 1.13 ns |
+| `is_zero(first-set)<512>` | 0.66 ns | 0.49 ns | 0.66 ns |
+| `is_zero(last-set)<512>` | 1.12 ns | 0.49 ns | 1.13 ns |
+
+同构测得的 Clang 18 `-mavx2` 下与 `vptest` 持平（~1.00x），Clang 18 `-mno-avx2` 在 256/320/512 位全模式提速 1.10x–1.44x。唯一回退出现在 `-mno-avx2` 下 320/512 位的 `first-set`（如 GCC scalar 512 位从 0.88 ns 升至 0.99 ns），与 `equals` 接受相同取舍。
+
 ### C++20 基线、普通循环与常量求值分叉
 
 代码只依赖 C++20（`std::span` / concept / `std::popcount` / `std::is_constant_evaluated`），不使用 C++23 的 `if consteval`。
@@ -90,6 +109,6 @@ GCC 11 即可编译上述 C++20 特性，避免 ARM 服务器默认编译器过�
 
 ### Shift 无 SIMD 路径
 
-`shift_left` / `shift_right` 为融合单遍 scalar 内核（`detail::shift_left_fused` / `shift_right_fused`，读入写出、单遍完成词移+位移、无 memcpy/memset），纯 scalar 循环天然 constexpr，无运行时分派。
+`shift_left` / `shift_right` 为融合单遍 scalar 内核（`detail::shift_left_fused` / `shift_right_fused`，读入写出、单遍完成词移+位移、无 memcpy/memset），纯 scalar 循环天然 constexpr，无运行时分派。曾对照测试将单遍内核拆为「零填充 / 纯字拷贝 / 跨字移位」三段以消除循环内条件判断，公平 `noinline` 绑核基准将其证伪：拆分版本在 Clang 18 全部测试点（128/256/512 × `count` ∈ {0, 13, 64, 65}）与 GCC 15 的 128 位及 `count < 64` 场景均更慢（触发冗余零写或 `memcpy`/`vpmaskmovq`），因此保留融合单遍内核。
 
 不做 AVX2 移位的原因：跨 lane 移位需 `_mm256_permutevar8x32_epi32` + 跨 128-bit lane 进位处理，复杂度高。NEON 跨 lane 移位同样需要额外拼接，且 ≤512 位块 scalar shift 的绝对耗时足够低；`benchmark_compare` 已有计时基线可复评。

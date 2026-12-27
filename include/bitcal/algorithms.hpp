@@ -146,9 +146,9 @@ template <static_word_range Lhs, static_word_range Rhs>
     return detail::compose_binary<detail::andnot_op>(lhs, rhs);
 }
 
-// 查询不保留手写 SIMD 分派；普通循环同时支持 constexpr 与运行时。equals 用
-// 无分支归约而非提前退出：定宽全扫描成本固定，规整归约更利于编译器生成简洁向量代码。
-// 宽度错配与全库一致，是编译错误。
+// 查询不保留手写 SIMD 分派；普通循环同时支持 constexpr 与运行时。equals 与
+// is_zero 均用无分支归约而非提前退出：定宽全扫描成本固定，规整归约更利于编译器
+// 在 AVX2 / scalar 下生成紧凑无分支代码。宽度错配与全库一致，是编译错误。
 template <static_word_range Lhs, static_word_range Rhs>
     requires(static_word_count_v<Lhs> == static_word_count_v<Rhs>)
 [[nodiscard]] constexpr bool equals(const Lhs& lhs, const Rhs& rhs) noexcept {
@@ -165,12 +165,11 @@ template <static_word_range Lhs, static_word_range Rhs>
 template <static_word_range Words>
 [[nodiscard]] constexpr bool is_zero(const Words& value) noexcept {
     const auto* data = std::data(value);
+    std::uint64_t acc = 0;
     for (std::size_t i = 0; i < static_word_count_v<Words>; ++i) {
-        if (data[i] != 0) {
-            return false;
-        }
+        acc |= data[i];
     }
-    return true;
+    return acc == 0;
 }
 
 template <static_word_range Words>
