@@ -10,6 +10,10 @@
 
 ## [未发布]
 
+### ⚙️ CI 与工具链
+
+- CI 的 `actions/checkout` 从 `v4` 升级到 `v5`（Node.js 24 运行时），消除 GitHub Actions 的 Node.js 20 弃用提示
+
 ## [4.6.0] - 2026-12-28
 
 ### ✨ 新增

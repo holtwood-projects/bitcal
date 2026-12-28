@@ -42,7 +42,7 @@ jobs:
     name: Clang-Format
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install clang-format
         run: sudo apt-get update && sudo apt-get install -y clang-format-18
       - name: Check formatting
@@ -54,7 +54,7 @@ jobs:
     name: Linux x64 GCC
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # Benchmarks are compiled here for coverage but never executed.
       - name: Configure
@@ -80,7 +80,7 @@ jobs:
     name: Linux x64 Clang
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Configure
         env:
@@ -123,7 +123,7 @@ jobs:
     name: Linux arm64 GCC
     runs-on: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # 同时编译 benchmark，验证计时 harness 在 ARM64 下可构建。
       - name: Configure
@@ -148,7 +148,7 @@ jobs:
     name: Clang-Tidy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install clang-tidy
         run: sudo apt-get update && sudo apt-get install -y clang-tidy-18
@@ -178,7 +178,7 @@ jobs:
     name: Linux x64 GCC (scalar)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Configure
         env:
