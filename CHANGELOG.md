@@ -24,7 +24,7 @@
 ### ⚡ 性能
 
 - `equals` 从首字提前退出改为无分支 XOR/OR 归约：GCC 15.1 会把提前退出循环编译成带对齐分派、修复路径与标量兜底的 early-break vectorization，而归约形态在基准覆盖宽度上于 GCC / Clang 都生成紧凑向量代码；绑核 min-of-N 中 `equals(equal/last-diff)<256>` 从 0.90 ns 降至 0.49 ns，`<512>` 从 1.79 ns 降至 1.10 ns。代价是首字不同场景失去早退，取舍证据见 `NOTES.md`
-- `is_zero` 同步改为无分支 OR 归约（`acc |= data[i]`）：GCC 15.1 `-mavx2` 下从 4~8 条 `cmpq + jne` 降为无分支 `vmovdqu + (vpor) + vptest + sete`，绑核 min-of-N 中 `<256>` 从 0.57–0.66 ns 降至 0.35–0.40 ns，`<512>` 从 0.66–1.13 ns 降至 0.49 ns（全面快于 `std::bitset::none()`）；Clang 18 `-mno-avx2` 256/320/512 位全模式亦提速 1.10x–1.44x。取舍与实证见 `NOTES.md`
+- `is_zero` 同步改为无分支 OR 归约（`acc |= data[i]`）：GCC 15.1 `-mavx2` 下从 4~8 条 `cmpq + jne` 降为无分支 `vmovdqu + (vpor) + vptest + sete`，绑核 min-of-N 中 `<256>` 从 0.57–0.66 ns 降至 0.35–0.40 ns，`<512>` 从 0.66–1.13 ns 降至 0.49 ns；`first-set` 场景失去早退，`<320>` / `<512>` 对 `std::bitset::none()` 稳定约 0.6x / 0.9x，其余场景持平至显著更快；Clang 18 `-mno-avx2` 256/320/512 位全模式亦提速 1.10x–1.44x。取舍与实证见 `NOTES.md`
 
 ### ♻️ 重构
 
